@@ -1364,6 +1364,10 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     for (const [k, key] of [['maleza', 'malezas'], ['limpieza', 'limpieza'], ['seleccion', 'seleccion']]) M.labores2[k] = (safe(key, (wb) => parseLabor2(wb, M.year)) || []).map((r) => ({ ...r, lab: k }));
     // hectáreas por hacienda y año
     M.ha = {}; for (const f of FARMS) { M.ha[f] = {}; for (const y of M.years) M.ha[f][y] = M.cajas[f]?.[y]?.ha || HA_BASE[f]; }
+    // cambios de personal: Galarza reemplaza a Caicedo (Previsora 3); el Ing. José Ramos ya no aparece en cuadros ni informes
+    { const fx = (a) => { const s = String(a ?? ''); if (/RAMOS/i.test(s)) return ''; return s.replace(/CAICEDO/g, 'GALARZA').replace(/Caicedo/gi, 'Galarza'); };
+      for (const L of Object.values(M.labores2 || {})) for (const r of L || []) if (r && 'admin' in r) r.admin = fx(r.admin);
+      for (const L of Object.values(M.labores || {})) if (Array.isArray(L)) for (const r of L) if (r && 'admin' in r) r.admin = fx(r.admin); }
     M.builtAt = new Date().toISOString();
     return M;
   }
@@ -1417,7 +1421,7 @@ const E = window.VFEngine;
 const $ = (s) => document.querySelector(s);
 const NOM = { 'PORVENIR': 'Porvenir', 'PREVISORA 1-2': 'Previsora 1-2', 'PREVISORA 3': 'Previsora 3', 'FRUTA DE PAN': 'Fruta de Pan', 'PAULITA': 'Paulita',
   'M. AUXILIADORA': 'M. Auxiliadora', 'SAN JUAN 3': 'San Juan 3', 'SAN JUAN 2': 'San Juan 2', 'TRES MARIAS': 'Tres Marías' };
-const ADMIN = { 'PORVENIR': 'Luna / Camacho / Rodríguez', 'PREVISORA 1-2': 'Rodríguez', 'PREVISORA 3': 'Caicedo', 'FRUTA DE PAN': 'García', 'PAULITA': 'Santana',
+const ADMIN = { 'PORVENIR': 'Luna / Camacho / Rodríguez', 'PREVISORA 1-2': 'Rodríguez', 'PREVISORA 3': 'Galarza', 'FRUTA DE PAN': 'García', 'PAULITA': 'Santana',
   'M. AUXILIADORA': 'García', 'SAN JUAN 3': 'Valencia', 'SAN JUAN 2': 'Medina', 'TRES MARIAS': 'Luna' };
 const GROUPS = [
   { k: 'ALL', n: 'Grupo Viteri (9 haciendas)', f: E.FARMS },
@@ -2843,7 +2847,7 @@ async function deliverFile(name, blob, fallback) {
   fallback(); return 'saved';
 }
 // ===================== INFORMES EN PDF (semanal de producción y control Sigatoka) =====================
-const SUPER = [['Juan Santana', ['PORVENIR', 'PAULITA', 'FRUTA DE PAN']], ['Ing. Javier García', ['PREVISORA 3', 'PREVISORA 1-2', 'M. AUXILIADORA']], ['Ing. José Ramos', ['SAN JUAN 2', 'SAN JUAN 3']], ['Tres Marías', ['TRES MARIAS']]];
+const SUPER = [['Juan Santana', ['PORVENIR', 'PAULITA', 'FRUTA DE PAN']], ['Ing. Javier García', ['PREVISORA 3', 'PREVISORA 1-2', 'M. AUXILIADORA']], ['', ['SAN JUAN 2', 'SAN JUAN 3']], ['Tres Marías', ['TRES MARIAS']]];
 const RED_F = ['SAN JUAN 2', 'TRES MARIAS'];
 const RP = { verde: [21, 107, 77], amar: [245, 197, 24], amarClaro: [255, 242, 0], naranja: [249, 199, 79] };
 const n2 = (v) => (v == null || !isFinite(v) ? '' : v.toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
