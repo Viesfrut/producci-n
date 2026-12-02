@@ -1343,6 +1343,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     M.sioma = books.sioma || null;
     const FP = safe('fertProg', parseFertProg) || { programa: {}, entregas: {} }; M.fertProg = FP.programa; M.entregas = FP.entregas;
     M.fertLog = safe('fertReal', parseFertReal) || [];
+    // el ciclo del año anterior que termina en las primeras semanas (p. ej. "ciclo 7" en S1–S2) no se mezcla con el ciclo del año
+    { const c1 = {}; for (const r of M.fertLog) if (r.ciclo === 1 && (c1[r.farm] == null || r.sem < c1[r.farm])) c1[r.farm] = r.sem;
+      for (const r of M.fertLog) if (r.ciclo != null && r.ciclo >= 5 && r.sem <= 8 && (c1[r.farm] == null || r.sem < c1[r.farm])) { r.cicloAnt = r.ciclo; r.ciclo = null; } }
     const FC = safe('fertProg', parseFertComp) || { comp: {}, encalado: {} }; M.fertComp = FC.comp; M.encalado = FC.encalado;
     M.fertPpto = safe('fertReal', parsePresupuesto) || {};
     M.planSig = safe('planSig', parsePlanSig) || { apps: [], ppto: [] };
@@ -1669,7 +1672,7 @@ function fertCycle(n, wRef) {
   }
   return out;
 }
-function currentCycle() { const ks = Object.keys(M.entregas || {}).map(Number).filter((n) => (M.entregas[n] || []).length); return ks.length ? Math.max(...ks) : Math.max(0, ...Object.keys(M.fertProg || {}).map(Number)); }
+function currentCycle() { const ks = [...Object.keys(M.entregas || {}).map(Number).filter((n) => (M.entregas[n] || []).length), ...(M.fertLog || []).filter((x) => x.ciclo != null && x.mezcla > 0 && x.sem <= M.lastWeek).map((x) => x.ciclo)]; return ks.length ? Math.max(...ks) : Math.max(0, ...Object.keys(M.fertProg || {}).map(Number)); }
 
 // ----- sigatoka plan -----
 function sigCycles(f) {
@@ -2359,23 +2362,23 @@ function rLluvia() {
 // ===================== FERTILIZACIÓN =====================
 function rFert() {
   const el = $('#t-fert'); const farms = selFarms(); const w = Math.min(W(), M.lastWeek);
-  const ciclos = [...new Set([...Object.keys(M.fertProg || {}), ...Object.keys(M.entregas || {})].map(Number))].sort((a, b) => a - b);
+  const ciclos = [...new Set([...Object.keys(M.fertProg || {}), ...Object.keys(M.entregas || {}), ...(M.fertLog || []).filter((x) => x.ciclo != null && x.mezcla > 0).map((x) => x.ciclo)].map(Number))].sort((a, b) => a - b);
   if (S.fertCiclo == null || !ciclos.includes(S.fertCiclo)) S.fertCiclo = currentCycle();
   const n = S.fertCiclo; const fc = fertCycle(n, w);
-  const rows = farms.map((f) => { const x = fc[f]; if (!x || !x.estado) return `<tr><td class="l">${NOM[f]}</td><td colspan="11" class="l note">sin programa en ciclo ${n}</td></tr>`;
+  const rows = farms.map((f) => { const x = fc[f]; if (!x || !x.estado) return `<tr><td class="l">${NOM[f]}</td><td colspan="11" class="l note">${Object.keys(M.fertProg?.[n] || {}).length ? 'sin programa' : 'sin aplicaciones todavía'} en ciclo ${n}</td></tr>`;
     return `<tr><td class="l">${NOM[f]}</td><td class="l">${esc(x.formula)}</td><td>${fmt.d2(x.ha)}</td><td>${fmt.d1(x.dosis)}</td><td>${fmt.int(x.sacosProg)}</td><td>${ddmm(x.entrega)}</td><td>${fmt.int(x.sacosEnt)}</td><td>${fmt.d1(x.haA)}</td><td>${fmt.int(x.sacos)}</td>
     <td class="c-${x.estado}">${fmt.p0(x.pct)}</td><td class="${x.estado === 'ROJO' ? 'c-ROJO' : ''}">${x.dias ?? '—'}</td><td>${x.semanas.map((s) => 'S' + s).join(', ') || '—'}</td><td>${fmt.usd(x.pendientes * x.precio)}</td><td>${fmt.usd(x.ha ? (x.sacos * x.precio) / x.ha : null)}</td><td class="l"><span class="pill ${x.estado}">${x.estado}</span></td></tr>`; }).join('');
   // historial por ciclo: % avance por hacienda
   const hist = farms.map((f) => `<tr><td class="l">${NOM[f]}</td>${ciclos.map((c) => { const x = fertCycle(c, w)[f]; if (!x?.estado) return '<td></td>'; return `<td class="bg-${x.estado}">${fmt.p0(x.pct)}${x.semanas.length ? `<br><small>S${x.semanas[0]}${x.semanas.length > 1 ? '–' + x.semanas[x.semanas.length - 1] : ''}</small>` : ''}</td>`; }).join('')}</tr>`).join('');
   const logs = M.fertLog.filter((x) => farms.includes(x.farm)).slice().sort((a, b) => b.sem - a.sem).slice(0, 80);
   el.innerHTML = `<div class="toolbar">Ciclo: <select id="fc">${ciclos.map((c) => `<option value="${c}" ${c === n ? 'selected' : ''}>Ciclo ${c}${c === currentCycle() ? ' (actual)' : ''}</option>`).join('')}</select>
-    <span class="note">Fecha programada = entrega en bodega (FERTILIZACION, Distribución). Aplicado = registro DATO-SEM (Fertilización Alf). Atraso &gt;14 días sin completar = ROJO. Días al cierre de S${w}.</span></div>
+    ${Object.keys(M.fertProg?.[n] || {}).length ? '' : `<span class="note" style="color:#b26a00"><b>El ciclo ${n} todavía no tiene hojas "CICLO ${n}" / "DISTRIBUCION ${n}" en FERTILIZACION ${M.year}</b>: el avance se mide contra las hectáreas de cada hacienda; fórmula, dosis, entregas y balance de nutrientes aparecen cuando se agreguen.</span><br>`}<span class="note">Fecha programada = entrega en bodega (FERTILIZACION, Distribución). Aplicado = registro DATO-SEM (Fertilización Alf). Atraso &gt;14 días sin completar = ROJO. Días al cierre de S${w}.</span></div>
   <div class="grid"><div class="card"><h3>Avance ciclo ${n} (% ha aplicadas)</h3><div class="chart"><canvas id="f1"></canvas></div></div>
   <div class="card"><h3>Sacos de mezcla aplicados por semana · ${M.year}</h3><div class="chart"><canvas id="f2"></canvas></div></div></div>
   <div class="card scroll" style="margin-top:14px"><h3>Detalle ciclo ${n}</h3><table class="t"><tr><th class="l">Hacienda</th><th class="l">Fórmula</th><th>Ha</th><th>Dosis sc/ha</th><th>Sacos prog.</th><th>Entrega</th><th>Sacos entreg.</th><th>Ha aplic.</th><th>Sacos aplic.</th><th>Avance</th><th>Días</th><th>Semanas</th><th>USD pendiente</th><th>USD/ha aplicado</th><th class="l">Estado</th></tr>${rows}</table></div>
   <div class="card scroll" style="margin-top:14px"><h3>% cumplimiento por ciclo</h3><table class="t heat"><tr><th class="l">Hacienda</th>${ciclos.map((c) => `<th>C${c}</th>`).join('')}</tr>${hist}</table></div>
   <div class="card scroll tall" style="margin-top:14px"><h3>Registro semanal de aplicación (últimos 80)</h3><table class="t"><tr><th>Sem</th><th class="l">Finca / sector</th><th>Ciclo</th><th>Ha</th><th>Jornales</th><th>Sacos mezcla</th><th>Sacos totales</th><th>Dosis sc/ha</th></tr>
-    ${logs.map((x) => `<tr><td>${x.sem}</td><td class="l">${esc(x.finca)}</td><td>${x.ciclo ?? ''}</td><td>${fmt.d2(x.ha)}</td><td>${x.jornales ?? ''}</td><td>${fmt.int(x.mezcla)}</td><td>${fmt.int(x.sacos)}</td><td>${fmt.d2(x.ha ? x.sacos / x.ha : null)}</td></tr>`).join('')}</table></div>`;
+    ${logs.map((x) => `<tr><td>${x.sem}</td><td class="l">${esc(x.finca)}</td><td>${x.ciclo ?? (x.cicloAnt != null ? `<small>C${x.cicloAnt} ${M.year - 1}</small>` : '')}</td><td>${fmt.d2(x.ha)}</td><td>${x.jornales ?? ''}</td><td>${fmt.int(x.mezcla)}</td><td>${fmt.int(x.sacos)}</td><td>${fmt.d2(x.ha ? x.sacos / x.ha : null)}</td></tr>`).join('')}</table></div>`;
   el.insertAdjacentHTML('beforeend', '<div id="fertNut"></div>'); rNutri();
   $('#fc').onchange = (e) => { S.fertCiclo = +e.target.value; rFert(); };
   const ff = farms.filter((f) => fc[f]?.estado);
@@ -3021,8 +3024,8 @@ async function buildWeeklyPDF(y, w, onp = () => {}) {
   if (nem.length) { const nWs = range(w - 5, w); const nf = [...new Set(nem.map((x) => x.farm))];
     const nb = nf.map((f) => { const per = nWs.map((ww) => sum(nem.filter((x) => x.farm === f && x.sem === ww).map((x) => x.sacos))); return rowOf([NOM[f].toUpperCase(), ...per.map((v) => (v ? n0(v) : '')), n0(sum(per)), n2(sum(nem.filter((x) => x.farm === f).map((x) => x.ha)))], f); });
     Y = tbl(doc, Y, [['OTRAS APLICACIONES (NEMATICIDA)', ...nWs.map(String), 'Total sacos', 'Ha aplicadas']], nb, { fs: 7.5, left: 50, right: 50 }); }
-  const fR = FS.filter((f) => fc[f]?.estado === 'ROJO'), fA = FS.filter((f) => fc[f] && fc[f].pct < 0.98);
-  Y = rich(doc, `**Fertilización ciclo ${cyc}**: ${fA.length ? `${fA.length} hacienda(s) sin completar la aplicación (${fA.map((f) => `${NOM[f]} ${pc0(fc[f].pct)}`).join(', ')})` : 'todas las haciendas completaron la aplicación'}${fR.length ? `; con más de 14 días desde la entrega: **${fR.map((f) => `${NOM[f]} (${fc[f].dias} d)`).join(', ')}**` : ''}.`, 60, Y, pageW(doc) - 120, 10.5, I);
+  const fR = FS.filter((f) => fc[f]?.estado === 'ROJO'), fA = FS.filter((f) => fc[f]?.estado && fc[f].pct < 0.98), fN = FS.filter((f) => !fc[f]?.estado);
+  Y = rich(doc, `**Fertilización ciclo ${cyc}**: ${fA.length ? `${fA.length} hacienda(s) sin completar la aplicación (${fA.map((f) => `${NOM[f]} ${pc0(fc[f].pct)}`).join(', ')})` : fN.length ? '' : 'todas las haciendas completaron la aplicación'}${fN.length ? `${fA.length ? '; ' : ''}aún sin iniciar el ciclo: ${fN.map((f) => NOM[f]).join(', ')}` : ''}${fR.length ? `; con más de 14 días desde la entrega: **${fR.map((f) => `${NOM[f]} (${fc[f].dias} d)`).join(', ')}**` : ''}.`, 60, Y, pageW(doc) - 120, 10.5, I);
   // ===== Parámetros de producción (horizontal) =====
   await tick2('Parámetros de producción…'); Y = pdfPage(doc, I, 'l');
   Y = secT(doc, `PARÁMETROS DE PRODUCCIÓN SEMANA ${w}`, Y);
