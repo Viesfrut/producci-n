@@ -70,6 +70,11 @@ img,canvas,table{max-width:100%}
 nav.tabs{display:flex;gap:2px;padding:0 20px;background:#fff;border-bottom:1px solid var(--line);overflow-x:auto}
 nav.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:11px 14px;white-space:nowrap;color:var(--muted);font-weight:500}
 nav.tabs button.on{color:var(--verde);border-bottom-color:var(--amarillo)}
+.subnav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:var(--r)}
+.subnav[hidden]{display:none}
+.subnav b{color:var(--verde);font-size:13px;margin-right:6px}
+.subnav button{border-radius:999px;padding:6px 13px;font-weight:600;font-size:12.5px}
+.subnav button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 main{padding:18px 20px 60px;max-width:1500px;margin:0 auto}
 .tab{display:none}.tab.on{display:block}
 h2{font-size:16px;margin:22px 0 10px;color:var(--verde)}
@@ -199,15 +204,12 @@ td.bg-ROJO{background:var(--rojo2)!important}td.bg-AMARILLO{background:var(--amb
   <button data-t="resumen" class="on">Resumen ejecutivo</button>
   <button data-t="infper">Informe de período</button>
   <button data-t="cajas">Cajas</button>
-  <button data-t="enfunde">Enfunde</button>
+  <button data-t="genf">Enfunde</button>
   <button data-t="per">Comparativo por periodo</button>
   <button data-t="esc">Escalera · edad y color</button>
-  <button data-t="peso">Peso y edad de corte</button>
-  <button data-t="pedad">Parámetros por edad</button>
-  <button data-t="prod">Ratio · peso · recobro</button>
+  <button data-t="gpp">Parámetros de producción</button>
   <button data-t="merma">Merma · cajas perdidas</button>
   <button data-t="recus">Recusados</button>
-  <button data-t="enflote">Enfunde por lote</button>
   <button data-t="sig">Sigatoka</button>
   <button data-t="lluvia">Lluvia</button>
   <button data-t="fert">Fertilización</button>
@@ -217,6 +219,7 @@ td.bg-ROJO{background:var(--rojo2)!important}td.bg-AMARILLO{background:var(--amb
 </nav>
 
 <main>
+  <div class="subnav" id="subnav" hidden></div>
   <div id="welcome" class="welcome" hidden>
     <h2>Conecte la carpeta de archivos</h2>
     <p>Pulse <b>📁 Conectar carpeta</b> y elija <b>C:\Respaldo 2026\ALFONSO\Grupo Viteri 2026 Alfonso</b>. El tablero busca los archivos en sus subcarpetas (Labores Agricolas, Control Sigatoka, Fertilización, Informes\IA, Producción\Escalera…). Después, cada semana basta con pulsar <b>⟳ Actualizar datos</b>.</p>
@@ -1745,6 +1748,10 @@ function chart(id, cfg) {
   cfg.options.interaction = cfg.options.interaction || { mode: 'index', intersect: false };
   charts[id] = new Chart(el, cfg);
 }
+const UMB_HA = 40; // umbral semanal: cajas/ha y enfunde/ha
+const umbCls = (v) => (v == null ? '' : v >= UMB_HA ? 'c-VERDE' : v >= UMB_HA * 0.9 ? 'c-AMARILLO' : 'c-ROJO');
+const umbTone = (v) => (v == null ? '' : v >= UMB_HA ? 'verde' : v >= UMB_HA * 0.9 ? 'amarillo' : 'rojo');
+const umbLine = (n, k = 1) => refLine(k > 1 ? `Umbral ${UMB_HA * k}/ha (${UMB_HA}/ha/sem × ${k})` : `Umbral ${UMB_HA}/ha/sem`, UMB_HA * k, n, '#c62828');
 const refLine = (label, value, n, color = '#9aa59d') => ({ label, data: new Array(n).fill(value), borderColor: color, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false, type: 'line', order: 0, stack: 'ref-' + label });
 
 // ===================== filtros =====================
@@ -1782,7 +1789,7 @@ function bindFilters() {
   $('#fW1').onchange = wch; $('#fW2').onchange = wch;
   $('#fPrecio').onchange = (e) => { S.precio = +e.target.value || 7.5; LS.set('precio', S.precio); renderAll(); };
   document.querySelectorAll('#fUnit button').forEach((b) => (b.onclick = () => { S.unit = b.dataset.u; LS.set('unit', S.unit); document.querySelectorAll('#fUnit button').forEach((x) => x.classList.toggle('on', x === b)); renderAll(); }));
-  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { S.tab = b.dataset.t; LS.set('tab', S.tab); showTab(); renderTab(S.tab); }));
+  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { let t = b.dataset.t; if (TGROUPS[t]) { const sv = LS.get('sub_' + t, null); t = TGROUPS[t].subs.some((x) => x[0] === sv) ? sv : TGROUPS[t].subs[0][0]; } S.tab = t; LS.set('tab', S.tab); showTab(); renderTab(S.tab); }));
   $('#bRefresh').onclick = () => refreshFromHandle(true);
   $('#bConnect').onclick = () => connect();
   $('#bFiles').onclick = () => $('#filesBox').classList.toggle('open');
@@ -1796,7 +1803,20 @@ function bindFilters() {
   $('#inDir').onchange = (e) => fromInput([...e.target.files]);
   $('#inFiles').onchange = (e) => fromInput([...e.target.files]);
 }
-function showTab() { document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === S.tab)); document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 't-' + S.tab)); }
+// grupos de pestañas: un botón principal con submódulos
+const TGROUPS = {
+  gpp: { name: 'Parámetros de producción', subs: [['prod', 'Ratio · peso · recobro'], ['peso', 'Peso y edad de corte'], ['pedad', 'Parámetros por edad']] },
+  genf: { name: 'Enfunde', subs: [['enfunde', 'Enfunde semanal'], ['enflote', 'Enfunde por lote']] },
+};
+const TG_OF = {}; for (const [g, o] of Object.entries(TGROUPS)) for (const [t] of o.subs) TG_OF[t] = g;
+function showSubnav() {
+  const sn = document.getElementById('subnav'); if (!sn) return; const g = TG_OF[S.tab];
+  if (!g) { sn.hidden = true; sn.innerHTML = ''; return; }
+  sn.hidden = false;
+  sn.innerHTML = `<b>${TGROUPS[g].name}:</b>` + TGROUPS[g].subs.map(([k, n]) => `<button data-st="${k}" class="${k === S.tab ? 'on' : ''}">${n}</button>`).join('');
+  sn.querySelectorAll('button').forEach((b) => (b.onclick = () => { S.tab = b.dataset.st; LS.set('tab', S.tab); LS.set('sub_' + g, S.tab); showTab(); renderTab(S.tab); }));
+}
+function showTab() { if (TG_OF[S.tab]) LS.set('sub_' + TG_OF[S.tab], S.tab); showSubnav(); document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === S.tab || b.dataset.t === TG_OF[S.tab])); document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 't-' + S.tab)); }
 function renderAll() { showTab(); rendered.clear(); renderTab(S.tab); }
 const rendered = new Set();
 function renderTab(t) {
@@ -1843,7 +1863,7 @@ function rResumen() {
     ${causas.length ? `<br><b>Por qué bajó:</b> ${causas.join('; ')}.` : vS != null && vS < -0.03 ? '<br><b>Por qué bajó:</b> ni lluvia, ni fertilización, ni Sigatoka, ni recobro lo explican: revisar programa de cosecha / edad de corte.' : ''}`;
   const sorted = st.slice().sort((a, b) => (b.prod?.ratio || 0) - (a.prod?.ratio || 0));
   const rowsRank = sorted.map((s, i) => `<tr><td class="l">${i + 1}. ${NOM[s.f]}</td><td class="l"><span class="pill ${s.sem}">${s.sem}</span></td>
-    <td>${fmt.d3(s.prod?.ratio)}</td><td>${fmt.d1(s.cajasHa)}</td><td>${fmt.d1(s.cajasHa4)}</td><td>${fmt.d1(s.enfHa)}</td>
+    <td>${fmt.d3(s.prod?.ratio)}</td><td class="${umbCls(s.cajasHa)}">${fmt.d1(s.cajasHa)}</td><td class="${umbCls(s.cajasHa4)}">${fmt.d1(s.cajasHa4)}</td><td class="${umbCls(s.enfHa)}">${fmt.d1(s.enfHa)}</td>
     <td class="${s.rec ? (s.rec.r < 0.95 || s.rec.r > 1.02 ? 'c-ROJO' : s.rec.r < 0.98 ? 'c-AMARILLO' : 'c-VERDE') : ''}">${s.rec ? fmt.p1(s.rec.r) : '—'}</td>
     <td class="${s.sig.yls < 6 ? 'c-ROJO' : s.sig.yls < 8 ? 'c-AMARILLO' : 'c-VERDE'}">${fmt.d1(s.sig.yls)}</td><td class="${s.sig.ylws < 8 ? 'c-AMARILLO' : ''}">${fmt.d1(s.sig.ylws)}</td>
     <td class="${s.sig.pct4 > 0.25 ? 'c-AMARILLO' : ''}">${fmt.p0(s.sig.pct4)}</td><td class="${s.sig.ii10 > 0.4 ? 'c-AMARILLO' : ''}">${fmt.d2(s.sig.ii10)}</td>
@@ -1862,19 +1882,19 @@ function rResumen() {
   el.innerHTML = `<div class="lede">${lede}</div>
   <div class="kpis">
     ${kpi(`Cajas S${w}`, fmt.int(cj), `<span class="${tone(vS, true)}">${fmt.sp(vS)}</span> vs S${w - 1} · <span class="${tone(vY, true)}">${fmt.sp(vY)}</span> vs ${ly}`)}
-    ${kpi('Cajas / ha', fmt.d1(ha ? cj / ha : null), `${fmt.d1(ha)} ha en producción`)}
+    ${kpi('Cajas / ha', fmt.d1(ha ? cj / ha : null), `umbral ${UMB_HA}/ha · ${fmt.d1(ha)} ha en producción`, umbTone(ha ? cj / ha : null))}
     ${kpi('Ratio', fmt.d3(gp?.ratio), `hace 12 sem: ${fmt.d3(gp30?.ratio)} · peso ${fmt.d1(gp?.peso)} kg`, gp?.ratio < 0.8 ? 'amarillo' : '')}
-    ${kpi('Enfunde / ha', fmt.d1(ha ? enf / ha : null), `${fmt.int(enf)} fundas`)}
+    ${kpi('Enfunde / ha', fmt.d1(ha ? enf / ha : null), `umbral ${UMB_HA}/ha · ${fmt.int(enf)} fundas`, umbTone(ha ? enf / ha : null))}
     ${kpi('Recobro (4 cohortes)', r4 ? fmt.p1(r4.r) : '—', r4 ? `enfunde S${r4.from}–S${r4.to} · meta 98%` : 'sin datos', r4 ? (r4.r < 0.95 || r4.r > 1.02 ? 'rojo' : r4.r < 0.98 ? 'amarillo' : 'verde') : '')}
     ${kpi('Lluvia S' + w, fmt.int(ll) + ' mm', `S${w - 1}: ${fmt.int(llp)} · S${w - 2}: ${fmt.int(llpp)} mm`, ll > 80 ? 'rojo' : ll >= 60 ? 'amarillo' : '')}
     ${kpi(`Fertilización C${cyc}`, fmt.p0(fHa ? fHaA / fHa : null), `${fRed.length} hacienda(s) &gt;14 d sin completar`, fRed.length ? 'rojo' : 'verde')}
     ${kpi('YLS / YLWS', `${fmt.d1(yls)} / ${fmt.d1(ylws)}`, `4ta hoja ${fmt.p0(p4)} (umbral 25%)`, yls < 6 ? 'rojo' : ylws < 8 || p4 > 0.25 ? 'amarillo' : 'verde')}
   </div>
   <h2>Semáforo y ranking por hacienda — S${w}</h2>
-  <div class="legend-sem"><span class="r">ROJO: recobro &lt;95% o &gt;102%, YLS &lt;6, I.I &gt;0.4, fert &gt;14 d, lluvia &gt;80 mm con YLWS bajo</span><span class="a">AMARILLO: recobro 95–97.9%, YLS 6–7.9, lluvia 60–80 mm</span><span class="v">VERDE: recobro 98–102%, YLS &gt;8</span></div>
+  <div class="legend-sem"><span class="r">ROJO: recobro &lt;95% o &gt;102%, YLS &lt;6, I.I &gt;0.4, fert &gt;14 d, lluvia &gt;80 mm con YLWS bajo</span><span class="a">AMARILLO: recobro 95–97.9%, YLS 6–7.9, lluvia 60–80 mm</span><span class="v">VERDE: recobro 98–102%, YLS &gt;8</span><span>Cajas/ha y Enf/ha: umbral ${UMB_HA} por semana (verde ≥${UMB_HA}, amarillo ${UMB_HA * 0.9}–${UMB_HA}, rojo &lt;${UMB_HA * 0.9})</span></div>
   <div class="card scroll"><table class="t"><tr><th class="l">Hacienda (por ratio)</th><th class="l">Semáforo</th><th>Ratio</th><th>Cajas/ha</th><th>Cj/ha 4 sem</th><th>Enf/ha</th><th>Recobro</th><th>YLS</th><th>YLWS</th><th>4ta hoja</th><th>I.I 10 sem</th><th>Lluvia</th><th>Lluvia 3 sem</th><th>Fert C${cyc}</th><th>Peso kg</th><th class="l">Alertas</th></tr>${rowsRank}</table></div>
   <div class="grid" style="margin-top:14px">
-    <div class="card"><h3>Ranking cajas/ha S${w}</h3><div class="chart short"><canvas id="cRank"></canvas></div></div>
+    <div class="card"><h3>Ranking cajas/ha S${w}</h3><p class="note">Línea roja = umbral ${UMB_HA} cajas/ha por semana.</p><div class="chart short"><canvas id="cRank"></canvas></div></div>
     <div class="card"><h3>Impacto económico</h3><p class="note">Valorado a $${S.precio.toFixed(2)}/caja. Recobro: cohortes S${w - 18}–S${w - 15}.</p>
       <div class="scroll"><table class="t"><tr><th class="l">Concepto</th><th>Cantidad</th><th>USD</th></tr>
       <tr><td class="l">Racimos bajo meta de recobro 98%</td><td>${fmt.int(recRac)} rac</td><td class="c-ROJO">${fmt.usd(recUSD)}</td></tr>
@@ -1888,7 +1908,7 @@ function rResumen() {
   <h2>Resumen por hacienda</h2><div class="card scroll"><table class="t"><tr><th class="l">Hacienda</th><th class="l">Semáforo</th><th class="l">Resumen</th></tr>${lines}</table></div>
   <h2>Alertas (${alerts.length})</h2><div class="alerts">${alerts.map((a) => `<div class="alert ${a.lvl}"><b>${NOM[a.f]}</b> · ${esc(a.t)}</div>`).join('') || '<div class="alert">Sin alertas</div>'}</div>`;
   const rk = st.filter((s) => s.cajasHa != null).sort((a, b) => b.cajasHa - a.cajasHa);
-  chart('cRank', { type: 'bar', data: { labels: rk.map((s) => NOM[s.f]), datasets: [{ label: 'Cajas/ha', data: rk.map((s) => s.cajasHa), backgroundColor: rk.map((s) => ({ ROJO: '#e57373', AMARILLO: '#f2b705', VERDE: '#43a047' }[s.sem])), borderRadius: 5 }] },
+  chart('cRank', { type: 'bar', data: { labels: rk.map((s) => NOM[s.f]), datasets: [{ label: 'Cajas/ha', data: rk.map((s) => s.cajasHa), backgroundColor: rk.map((s) => ({ ROJO: '#e57373', AMARILLO: '#f2b705', VERDE: '#43a047' }[s.sem])), borderRadius: 5 }, umbLine(rk.length)] },
     options: { indexAxis: 'y', plugins: { legend: { display: false } } } });
 }
 function accList(st, w, cyc, fc, fRed, recUSD, fertUSD, fertSac) {
@@ -1927,14 +1947,16 @@ function rHist(kind) {
   const PK = kind + 'Proy'; const PCOL = '#d81b60';
   const pys = [...new Set(farms.flatMap((f) => Object.keys(M[PK]?.[f] || {})))].map(Number).filter((py) => groupRange(PK, farms, py, 1, 53, false) != null).sort();
   const pLbl = (py) => `Proy. ${py}`;
+  const avgW = (fs) => { const s = groupRange(kind, fs, S.year, w1, wEnd, true); let n = 0; for (let w = w1; w <= wEnd; w++) if (fs.some((f) => weekVal(kind, f, S.year, w) > 0)) n++; return s != null && n ? s / n : null; };
   // tabla finca x año (acumulado en el rango)
   const allYears = M.years.slice().reverse().slice(0, 8);
   const rowsF = farms.map((f) => {
     const vals = allYears.map((y) => groupRange(kind, [f], y, w1, wEnd, perHa));
-    return `<tr><td class="l">${NOM[f]}</td>${vals.map((v, i) => { const prev = vals[i + 1]; const d = v != null && prev ? v / prev - 1 : null; return `<td>${f2(v)}${i === 0 && d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}">${fmt.sp(d)}</span>` : ''}</td>`; }).join('')}</tr>`;
+    const av = avgW([f]); return `<tr><td class="l">${NOM[f]}</td>${vals.map((v, i) => { const prev = vals[i + 1]; const d = v != null && prev ? v / prev - 1 : null; return `<td>${f2(v)}${i === 0 && d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}">${fmt.sp(d)}</span>` : ''}</td>`; }).join('')}<td class="${umbCls(av)}" style="border-left:2px solid #dfe5e0">${fmt.d1(av)}</td></tr>`;
   }).join('');
   const tot = allYears.map((y) => groupRange(kind, farms, y, w1, wEnd, perHa));
-  const tRow = `<tr><td class="l"><b>Total ${esc(selName())}</b></td>${tot.map((v, i) => { const d = v != null && tot[i + 1] ? v / tot[i + 1] - 1 : null; return `<td><b>${f2(v)}</b>${i === 0 && d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}">${fmt.sp(d)}</span>` : ''}</td>`; }).join('')}</tr>`;
+  const tAv = avgW(farms);
+  const tRow = `<tr><td class="l"><b>Total ${esc(selName())}</b></td>${tot.map((v, i) => { const d = v != null && tot[i + 1] ? v / tot[i + 1] - 1 : null; return `<td><b>${f2(v)}</b>${i === 0 && d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}">${fmt.sp(d)}</span>` : ''}</td>`; }).join('')}<td class="${umbCls(tAv)}" style="border-left:2px solid #dfe5e0"><b>${fmt.d1(tAv)}</b></td></tr>`;
   // periodo x año
   const perRows = range(1, 13).map((p) => { const a = (p - 1) * 4 + 1, b = p === 13 ? 53 : p * 4; return `<tr><td class="l">P${p} (S${a}–${b})</td>${years.map((y) => `<td>${f2(groupRange(kind, farms, y, a, b, perHa))}</td>`).join('')}${pys.map((py) => `<td class="proy">${f2(groupRange(PK, farms, py, a, b, perHa))}</td>`).join('')}</tr>`; }).join('');
   // real vs proyección por hacienda
@@ -1950,7 +1972,7 @@ function rHist(kind) {
       <table class="t"><tr><th class="l">Hacienda</th><th>Real ${S.year}</th><th>${pLbl(py)}</th><th>${vh}</th><th>${pLbl(py)} año completo</th></tr>${farms.map((f) => row([f], NOM[f])).join('')}${row(farms, 'Total ' + esc(selName()), true)}</table></div>`;
   }).join('');
   el.innerHTML = `
-  <p class="note">${esc(selName())} · semanas ${w1}–${wEnd} · ${perHa ? 'por hectárea en producción de cada año' : 'totales'}. Cambie "Unidad" arriba para ver ${name.toLowerCase()}/ha. Año ${S.year} vs ${S.cmp.join(', ') || '—'}.${pys.length ? ` <b style="color:#d81b60">Línea punteada / barras rosadas = ${pys.map(pLbl).join(', ')}</b>.` : ''}</p>
+  <p class="note">${esc(selName())} · semanas ${w1}–${wEnd} · ${perHa ? `por hectárea en producción de cada año · <b style="color:#c62828">línea roja = umbral ${UMB_HA} ${name.toLowerCase()}/ha por semana</b> (${UMB_HA * 4} por periodo de 4 semanas)` : 'totales'}. Cambie "Unidad" arriba para ver ${name.toLowerCase()}/ha. Año ${S.year} vs ${S.cmp.join(', ') || '—'}.${pys.length ? ` <b style="color:#d81b60">Línea punteada / barras rosadas = ${pys.map(pLbl).join(', ')}</b>.` : ''}</p>
   <div class="card"><h3>${lbl} por semana</h3><div class="chart tall"><canvas id="h1-${kind}"></canvas></div></div>
   <div class="grid" style="margin-top:14px">
     <div class="card"><h3>${lbl} por periodo (4 semanas)</h3><div class="chart"><canvas id="h2-${kind}"></canvas></div></div>
@@ -1962,23 +1984,23 @@ function rHist(kind) {
   <div class="card" style="margin-top:14px"><h3>Comparativo entre haciendas · ${lbl} por semana ${S.year} (S${w1}–S${wEnd})</h3><p class="note">Use los botones de Haciendas arriba para elegir qué fincas comparar. ${perHa ? '' : 'Para comparar fincas de distinto tamaño, cambie Unidad a "Por hectárea".'}</p><div class="chart tall"><canvas id="h5-${kind}"></canvas></div></div>
   ${proyTbl}
   <div class="card scroll" style="margin-top:14px"><h3>Comparativo por hacienda · acumulado S${w1}–S${wEnd}</h3><p class="note">Variación del año ${allYears[0]} contra ${allYears[1]}.</p>
-    <table class="t"><tr><th class="l">Hacienda</th>${allYears.map((y) => `<th>${y}</th>`).join('')}</tr>${rowsF}${tRow}</table></div>
+    <table class="t"><tr><th class="l">Hacienda</th>${allYears.map((y) => `<th>${y}</th>`).join('')}<th style="border-left:2px solid #dfe5e0">${name}/ha/sem ${S.year} (umbral ${UMB_HA})</th></tr>${rowsF}${tRow}</table></div>
   <div class="card scroll" style="margin-top:14px"><h3>${lbl} por periodo y año</h3><table class="t"><tr><th class="l">Periodo</th>${years.map((y) => `<th>${y}</th>`).join('')}${pys.map((py) => `<th class="proy">${pLbl(py)}</th>`).join('')}</tr>${perRows}</table></div>
-  <div class="card scroll" style="margin-top:14px"><h3>Mapa de calor ${S.year}: ${name.toLowerCase()}/ha por hacienda y semana</h3><p class="note">Verde = sobre el promedio de la hacienda, rojo = bajo.</p>${heat(kind, farms, S.year, 1, S.year === M.year ? M.lastWeek : 52)}</div>`;
+  <div class="card scroll" style="margin-top:14px"><h3>Mapa de calor ${S.year}: ${name.toLowerCase()}/ha por hacienda y semana</h3><p class="note">Verde = igual o sobre el umbral de ${UMB_HA} ${name.toLowerCase()}/ha por semana (más intenso cuanto más arriba); rojo = bajo el umbral.</p>${heat(kind, farms, S.year, 1, S.year === M.year ? M.lastWeek : 52)}</div>`;
   // gráfico 1
   chart(`h1-${kind}`, { type: 'line', data: { labels: range(1, 53).map((w) => 'S' + w), datasets: years.map((y) => ({ label: String(y), data: groupSeries(kind, farms, y, perHa).slice(0), borderColor: YEAR_COL(y, S.year), backgroundColor: YEAR_COL(y, S.year),
-    borderWidth: y === S.year ? 3 : 1.8, pointRadius: y === S.year ? 2.5 : 0, tension: 0, spanGaps: false })).concat(pys.map((py) => ({ label: pLbl(py), data: groupSeries(PK, farms, py, perHa), borderColor: PCOL, backgroundColor: PCOL, borderDash: [7, 4], borderWidth: 2.4, pointRadius: 0, tension: 0, spanGaps: false }))) }, options: { scales: { y: { beginAtZero: false, title: { display: true, text: lbl } } } } });
+    borderWidth: y === S.year ? 3 : 1.8, pointRadius: y === S.year ? 2.5 : 0, tension: 0, spanGaps: false })).concat(pys.map((py) => ({ label: pLbl(py), data: groupSeries(PK, farms, py, perHa), borderColor: PCOL, backgroundColor: PCOL, borderDash: [7, 4], borderWidth: 2.4, pointRadius: 0, tension: 0, spanGaps: false }))).concat(perHa ? [umbLine(52)] : []) }, options: { scales: { y: { beginAtZero: false, title: { display: true, text: lbl } } } } });
   // gráfico 2 periodo
-  chart(`h2-${kind}`, { type: 'bar', data: { labels: range(1, 13).map((p) => 'P' + p), datasets: years.map((y) => ({ label: String(y), data: range(1, 13).map((p) => groupRange(kind, farms, y, (p - 1) * 4 + 1, p === 13 ? 53 : p * 4, perHa)), backgroundColor: YEAR_COL(y, S.year), borderRadius: 3 })).concat(pys.map((py) => ({ label: pLbl(py), data: range(1, 13).map((p) => groupRange(PK, farms, py, (p - 1) * 4 + 1, p === 13 ? 53 : p * 4, perHa)), backgroundColor: 'rgba(216,27,96,.22)', borderColor: PCOL, borderWidth: 1.5, borderRadius: 3 }))) } });
+  chart(`h2-${kind}`, { type: 'bar', data: { labels: range(1, 13).map((p) => 'P' + p), datasets: years.map((y) => ({ label: String(y), data: range(1, 13).map((p) => groupRange(kind, farms, y, (p - 1) * 4 + 1, p === 13 ? 53 : p * 4, perHa)), backgroundColor: YEAR_COL(y, S.year), borderRadius: 3 })).concat(pys.map((py) => ({ label: pLbl(py), data: range(1, 13).map((p) => groupRange(PK, farms, py, (p - 1) * 4 + 1, p === 13 ? 53 : p * 4, perHa)), backgroundColor: 'rgba(216,27,96,.22)', borderColor: PCOL, borderWidth: 1.5, borderRadius: 3 }))).concat(perHa ? [umbLine(13, 4)] : []) } });
   // gráfico 3 años
   const ysAll = M.years; const yv = ysAll.map((y) => (S.histMode === 'full' ? groupRange(kind, farms, y, 1, 53, perHa) : groupRange(kind, farms, y, w1, wEnd, perHa)));
   const pv = pys.map((py) => (S.histMode === 'full' ? groupRange(PK, farms, py, 1, 53, perHa) : groupRange(PK, farms, py, w1, wEnd, perHa)));
   chart(`h3-${kind}`, { type: 'bar', data: { labels: ysAll.map(String).concat(pys.map(pLbl)), datasets: [{ label: lbl, data: yv.concat(pv), backgroundColor: ysAll.map((y) => (y === S.year ? '#1f5130' : S.cmp.includes(y) ? '#f2b705' : '#a5b8aa')).concat(pys.map(() => 'rgba(216,27,96,.55)')), borderColor: ysAll.map(() => 'transparent').concat(pys.map(() => PCOL)), borderWidth: 1.5, borderRadius: 4 }] }, options: { plugins: { legend: { display: false } } } });
   document.querySelectorAll(`#hm-${kind} button`).forEach((b) => (b.onclick = () => { S.histMode = b.dataset.m; rHist(kind); }));
   // gráfico 4 fincas
-  chart(`h4-${kind}`, { type: 'bar', data: { labels: farms.map((f) => NOM[f]), datasets: years.map((y) => ({ label: String(y), data: farms.map((f) => groupRange(kind, [f], y, w1, wEnd, perHa)), backgroundColor: YEAR_COL(y, S.year), borderRadius: 3 })).concat(pys.map((py) => ({ label: pLbl(py), data: farms.map((f) => groupRange(PK, [f], py, w1, wEnd, perHa)), backgroundColor: 'rgba(216,27,96,.22)', borderColor: PCOL, borderWidth: 1.5, borderRadius: 3 }))) } });
+  chart(`h4-${kind}`, { type: 'bar', data: { labels: farms.map((f) => NOM[f]), datasets: years.map((y) => ({ label: String(y), data: farms.map((f) => groupRange(kind, [f], y, w1, wEnd, perHa)), backgroundColor: YEAR_COL(y, S.year), borderRadius: 3 })).concat(pys.map((py) => ({ label: pLbl(py), data: farms.map((f) => groupRange(PK, [f], py, w1, wEnd, perHa)), backgroundColor: 'rgba(216,27,96,.22)', borderColor: PCOL, borderWidth: 1.5, borderRadius: 3 }))).concat(perHa ? [umbLine(farms.length, wEnd - w1 + 1)] : []) } });
   const wsC = range(w1, wEnd);
-  chart(`h5-${kind}`, { type: 'line', data: { labels: wsC.map((w) => 'S' + w), datasets: farms.map((f) => ({ label: NOM[f], data: wsC.map((w) => { const v = weekVal(kind, f, S.year, w); return v == null ? null : perHa ? v / haOf(f, S.year) : v; }), borderColor: FARM_COL[E.FARMS.indexOf(f)], backgroundColor: FARM_COL[E.FARMS.indexOf(f)], borderWidth: 2, pointRadius: 1.5 })) }, options: { scales: { y: { title: { display: true, text: lbl } } } } });
+  chart(`h5-${kind}`, { type: 'line', data: { labels: wsC.map((w) => 'S' + w), datasets: farms.map((f) => ({ label: NOM[f], data: wsC.map((w) => { const v = weekVal(kind, f, S.year, w); return v == null ? null : perHa ? v / haOf(f, S.year) : v; }), borderColor: FARM_COL[E.FARMS.indexOf(f)], backgroundColor: FARM_COL[E.FARMS.indexOf(f)], borderWidth: 2, pointRadius: 1.5 })).concat(perHa ? [umbLine(wsC.length)] : []) }, options: { scales: { y: { title: { display: true, text: lbl } } } } });
 }
 function heat(kind, farms, y, a, b) {
   const ws = range(a, b);
@@ -1986,7 +2008,7 @@ function heat(kind, farms, y, a, b) {
     const ha = haOf(f, y); const vs = ws.map((w) => { const v = weekVal(kind, f, y, w); return v == null ? null : v / ha; });
     const ok = vs.filter((v) => v != null && v > 0); if (!ok.length) return '';
     const mean = sum(ok) / ok.length;
-    return `<tr><td class="l">${NOM[f]}</td>${vs.map((v) => { if (v == null) return '<td></td>'; const d = Math.max(-0.35, Math.min(0.35, v / mean - 1)) / 0.35; const bg = d >= 0 ? `rgba(46,125,50,${0.12 + 0.55 * d})` : `rgba(198,40,40,${0.12 + 0.55 * -d})`; return `<td style="background:${bg}">${v.toFixed(1)}</td>`; }).join('')}</tr>`;
+    return `<tr><td class="l">${NOM[f]}</td>${vs.map((v) => { if (v == null) return '<td></td>'; const d = Math.max(-1, Math.min(1, (v - UMB_HA) / 12)); const bg = v >= UMB_HA ? `rgba(46,125,50,${0.15 + 0.5 * d})` : `rgba(198,40,40,${0.15 + 0.5 * -d})`; return `<td style="background:${bg}">${v.toFixed(1)}</td>`; }).join('')}</tr>`;
   }).join('');
   return `<table class="t heat"><tr><th class="l">Hacienda</th>${ws.map((w) => `<th>S${w}</th>`).join('')}</tr>${rows}</table>`;
 }
@@ -2199,7 +2221,7 @@ function rPer() {
   const M4 = [['cajas', false, 'Cajas', fmt.int], ['cajas', true, 'Cajas/ha', fmt.d1], ['enfunde', false, 'Enfunde', fmt.int], ['enfunde', true, 'Enf/ha', fmt.d1]];
   const sel = S.perCols || [0, 1, 2, 3]; const cols = M4.filter((_, i) => sel.includes(i));
   const row = (label, a, b, bold) => `<tr><td class="l">${bold ? '<b>' : ''}${label}${bold ? '</b>' : ''}</td>${years.map((yy, yi) => cols.map(([k, ha, , f], ci) => { const x = v(k, yy, a, b, ha); const prev = years[yi + 1] != null ? v(k, years[yi + 1], a, Math.min(b, yy === M.year ? lw : 53), ha) : null;
-    const d = yi === 0 && x != null && prev ? x / prev - 1 : null; return `<td class="${ci === 0 ? 'bl' : ''}">${bold ? '<b>' : ''}${f(x)}${bold ? '</b>' : ''}${d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}" style="font-size:11px">${fmt.sp(d)}</span>` : ''}</td>`; }).join('')).join('')}</tr>`;
+    const d = yi === 0 && x != null && prev ? x / prev - 1 : null; const nwk = Math.min(b, 52, yy === M.year ? lw : 52) - a + 1; const uc = ha && nwk > 0 && x != null ? umbCls(x / nwk) : ''; return `<td class="${ci === 0 ? 'bl' : ''} ${uc}">${bold ? '<b>' : ''}${f(x)}${bold ? '</b>' : ''}${d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}" style="font-size:11px">${fmt.sp(d)}</span>` : ''}</td>`; }).join('')).join('')}</tr>`;
   const body = range(1, 13).map((p) => { const [a, b] = per(p); return row(`P${p} <span class="note">S${a}–${b}${S.year === M.year && p === lastP ? ' · en curso' : ''}</span>`, a, b, false); }).join('')
     + row(`Acumulado S1–S${lw}`, 1, lw, true) + row('Total año', 1, 53, true);
   const pSel = S.perSel || lastP; const [pa, pb] = per(pSel);
@@ -2210,8 +2232,8 @@ function rPer() {
   <div class="card scroll"><table class="t"><tr><th class="l" rowspan="2">Periodo</th>${years.map((yy) => `<th colspan="${cols.length}" class="bl" style="text-align:center">${yy}</th>`).join('')}</tr>
     <tr>${years.map(() => cols.map((c, ci) => `<th class="${ci === 0 ? 'bl' : ''}">${c[2]}</th>`).join('')).join('')}</tr>${body}</table></div>
   <div class="grid" style="margin-top:14px">
-    <div class="card"><h3>Cajas/ha por periodo</h3><div class="chart"><canvas id="pp1"></canvas></div></div>
-    <div class="card"><h3>Enfunde/ha por periodo</h3><div class="chart"><canvas id="pp2"></canvas></div></div>
+    <div class="card"><h3>Cajas/ha por periodo</h3><p class="note">Umbral ${UMB_HA * 4} cajas/ha por periodo (${UMB_HA}/ha/sem). En la tabla, las columnas /ha van en verde, amarillo o rojo según el promedio semanal del periodo frente a ${UMB_HA}.</p><div class="chart"><canvas id="pp1"></canvas></div></div>
+    <div class="card"><h3>Enfunde/ha por periodo</h3><p class="note">Umbral ${UMB_HA * 4} fundas/ha por periodo (${UMB_HA}/ha/sem).</p><div class="chart"><canvas id="pp2"></canvas></div></div>
     <div class="card"><h3>Cajas por periodo (unidades)</h3><div class="chart"><canvas id="pp3"></canvas></div></div>
     <div class="card"><h3>Enfunde por periodo (unidades)</h3><div class="chart"><canvas id="pp4"></canvas></div></div>
   </div>
@@ -2221,7 +2243,7 @@ function rPer() {
   el.querySelectorAll('.toolbar input[data-i]').forEach((c) => (c.onchange = () => { S.perCols = [...el.querySelectorAll('.toolbar input[data-i]:checked')].map((x) => +x.dataset.i); rPer(); }));
   $('#pSel').onchange = (e) => { S.perSel = +e.target.value; rPer(); };
   const ps = range(1, 13);
-  const mk = (id, kind, ha) => chart(id, { type: 'bar', data: { labels: ps.map((p) => 'P' + p), datasets: years.map((yy) => ({ label: String(yy), data: ps.map((p) => v(kind, yy, ...per(p), ha)), backgroundColor: YEAR_COL(yy, S.year), borderRadius: 3 })) } });
+  const mk = (id, kind, ha) => chart(id, { type: 'bar', data: { labels: ps.map((p) => 'P' + p), datasets: years.map((yy) => ({ label: String(yy), data: ps.map((p) => v(kind, yy, ...per(p), ha)), backgroundColor: YEAR_COL(yy, S.year), borderRadius: 3 })).concat(ha ? [umbLine(13, 4)] : []) } });
   mk('pp1', 'cajas', true); mk('pp2', 'enfunde', true); mk('pp3', 'cajas', false); mk('pp4', 'enfunde', false);
   const ys = M.years.filter((yy) => yy >= 2016);
   chart('pp5', { type: 'bar', data: { labels: ys.map(String), datasets: [
