@@ -209,7 +209,7 @@ td.bg-ROJO{background:var(--rojo2)!important}td.bg-AMARILLO{background:var(--amb
   <button data-t="esc">Escalera · edad y color</button>
   <button data-t="gpp">Parámetros de producción</button>
   <button data-t="merma">Merma · cajas perdidas</button>
-  <button data-t="recus">Recusados</button>
+  <button data-t="grec">Recusados</button>
   <button data-t="sig">Sigatoka</button>
   <button data-t="lluvia">Lluvia</button>
   <button data-t="fert">Fertilización</button>
@@ -236,6 +236,7 @@ td.bg-ROJO{background:var(--rojo2)!important}td.bg-AMARILLO{background:var(--amb
   <section class="tab" id="t-prod"></section>
   <section class="tab" id="t-merma"></section>
   <section class="tab" id="t-recus"></section>
+  <section class="tab" id="t-reccmp"></section>
   <section class="tab" id="t-enflote"></section>
   <section class="tab" id="t-sig"></section>
   <section class="tab" id="t-lluvia"></section>
@@ -732,6 +733,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     { key: 'sioma', label: 'Sioma · pesaje 100%', re: /^sioma.*\.json$/i, json: true },
     { key: 'perfil', label: 'Complemento Sioma · perfil racimo por edad', re: /^complemento[\s_]*app.*\.json$/i, json: true, optional: true },
     { key: 'sigHist', label: 'Sigatoka histórico (por año)', re: /^(graficos[\s_]*sigatoka|fumigacion[\s_]*aerea).*20\d\d\.xls/i, multi: true },
+    { key: 'recHist', label: 'Racimos recusados histórico (2023 en adelante)', re: /^base[\s_]*recusados.*\.xls/i, sheets: (n) => n.filter((s) => /^racimos\s*recusados$/i.test(s)) },
     { key: 'recus', label: 'Racimos recusados por lote', re: /^parametros[\s_]*recusados/i, sheets: (n) => n.filter((s) => /^(base1|lotes)$/i.test(s)) },
     { key: 'enfLote', label: 'Enfunde por lote (por año)', re: /^enfunde[\s_]*viesfrut[\s_]*20\d\d\.xls/i, multi: true },
     { key: 'pdSem', label: 'Reporte de producción semanal', re: /^reporte[\s_]*de[\s_]*produccion[\s_]*semana[\s_]*\d+/i, multi: true, limit: 60,
@@ -1195,6 +1197,21 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   // ---------- racimos recusados por lote y motivo (Parametros Recusados, hoja BASE1) ----------
   const subOf = (h) => { const s = up(h); if (/PREVISORA\s*1\b/.test(s) || /PREV\.?\s*1\b/.test(s)) return 'P1'; if (/PREVISORA\s*2\b/.test(s) || /PREV\.?\s*2\b/.test(s)) return 'P2'; return ''; };
   const loteKey = (sub, l) => { const t = String(l ?? '').trim().replace(/\.0+$/, ''); return t ? (sub ? sub + '-' + t : t) : ''; };
+  const defName = (d) => { const t = String(d ?? '').trim(); return /^exwinia$/i.test(t) ? 'Erwinia' : t || 'Sin motivo'; };
+  // histórico por lote y defecto (BaseRecusados): trae año y semana ya calculados
+  function parseRecHist(wb) {
+    const ws = sheet(wb, /^racimos\s*recusados$/i); if (!ws) return [];
+    const rows = rowsOf(ws, 200000, 20); const h = (rows[0] || []).map(up); const ix = (re) => h.findIndex((x) => re.test(x));
+    const c = { q: ix(/^CANTIDAD$/), l: ix(/^LOTE$/), hac: ix(/^HACIENDA$/), d: ix(/^(NOMBRE LABOR|DEFECTO)/), w: ix(/^SEMANA$/), y: ix(/^ANO$/) }; if (Object.values(c).some((v) => v < 0)) throw new Error('BaseRecusados: faltan columnas');
+    const agg = {};
+    for (const r of rows.slice(1)) {
+      if (!r) continue; const q = num(r[c.q]), y = num(r[c.y]), w = num(r[c.w]), farm = norm(r[c.hac]); if (!q || !y || !w || !farm) continue;
+      // en 2023 Previsora 1 y 2 se registraron juntas: solo los lotes 7 en adelante son con certeza de Previsora 2
+      const sub = /PREVISORA\s*1\s*-\s*2/.test(up(r[c.hac])) ? (num(r[c.l]) > 6 ? 'P2' : 'P1/2') : subOf(r[c.hac]);
+      const k = [y, w, farm, loteKey(sub, r[c.l]), defName(r[c.d])].join('|'); agg[k] = (agg[k] || 0) + q;
+    }
+    return Object.entries(agg).map(([k, q]) => { const [y, w, farm, lote, def] = k.split('|'); return [+y, +w, farm, lote, def, q]; });
+  }
   function parseRecus(wb) {
     const out = { rows: [], lotes: {} };
     const wsL = sheet(wb, /^lotes$/i);
@@ -1208,7 +1225,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const farm = norm(r[c.hac]); if (!farm) continue;
       const d = toDate(r[c.f]); let w = num(r[c.w]); if (!w && d) { const k = weekOfDate(d); if (k) w = k.w; } if (!w) continue;
       let y = d ? d.getUTCFullYear() : 0; if (d && d.getUTCMonth() === 11 && w <= 2) y += 1; if (d && d.getUTCMonth() === 0 && w >= 52) y -= 1;
-      const lote = loteKey(subOf(r[c.hac]), r[c.l]); const def = String(r[c.d] ?? 'Sin motivo').trim() || 'Sin motivo';
+      const lote = loteKey(subOf(r[c.hac]), r[c.l]); const def = defName(r[c.d]);
       const lha = num(r[c.lha]); if (lote && lha && !(out.lotes[farm] && out.lotes[farm][lote])) (out.lotes[farm] = out.lotes[farm] || {})[lote] = lha;
       const k = [y, w, farm, lote, def].join('|'); agg[k] = (agg[k] || 0) + q;
     }
@@ -1342,6 +1359,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (books.sigHist) for (const [y, wb] of Object.entries(books.sigHist)) { try { const h = parseSigHist(wb); M.sigApps[y] = h.apps; if (!M.sigY[y] && Object.keys(h.ind).length) M.sigY[y] = h.ind; } catch (e) { M.errors.push(`sigatoka histórico ${y}: ${e.message}`); } }
     { const ys = Object.keys(M.sigY).map(Number); M.sig = ys.length ? M.sigY[Math.max(...ys)] : {}; }
     M.recus = safe('recus', parseRecus) || { rows: [], lotes: {} };
+    { const h = safe('recHist', parseRecHist); if (h) { const ys = new Set(M.recus.rows.map((r) => r[0])); M.recus.rows = h.filter((r) => !ys.has(r[0])).concat(M.recus.rows); } } // el año del archivo semanal manda sobre el histórico
     M.enfLote = {};
     if (books.enfLote) for (const [y, wb] of Object.entries(books.enfLote)) { try { M.enfLote[y] = parseEnfLote(wb); } catch (e) { M.errors.push(`enfunde por lote ${y}: ${e.message}`); } }
     M.pdSem = {};
@@ -1807,6 +1825,7 @@ function bindFilters() {
 const TGROUPS = {
   gpp: { name: 'Parámetros de producción', subs: [['prod', 'Ratio · peso · recobro'], ['peso', 'Peso y edad de corte'], ['pedad', 'Parámetros por edad']] },
   genf: { name: 'Enfunde', subs: [['enfunde', 'Enfunde semanal'], ['enflote', 'Enfunde por lote']] },
+  grec: { name: 'Recusados', subs: [['recus', 'Resumen'], ['reccmp', 'Comparativo']] },
 };
 const TG_OF = {}; for (const [g, o] of Object.entries(TGROUPS)) for (const [t] of o.subs) TG_OF[t] = g;
 function showSubnav() {
@@ -1821,7 +1840,7 @@ function renderAll() { showTab(); rendered.clear(); renderTab(S.tab); }
 const rendered = new Set();
 function renderTab(t) {
   if (!M) return;
-  const fn = { resumen: rResumen, cajas: () => rHist('cajas'), enfunde: () => rHist('enfunde'), recus: rRecus, enflote: rEnfLote, esc: rEsc, per: rPer, peso: rPeso, pedad: rPEdad, prod: rProd, sig: rSig, lluvia: rLluvia, fert: rFert, lab: rLab, maestra: rMaestra, calidad: rCalidad, merma: rMerma, infper: rInfPer }[t];
+  const fn = { resumen: rResumen, cajas: () => rHist('cajas'), enfunde: () => rHist('enfunde'), recus: rRecus, reccmp: rRecCmp, enflote: rEnfLote, esc: rEsc, per: rPer, peso: rPeso, pedad: rPEdad, prod: rProd, sig: rSig, lluvia: rLluvia, fert: rFert, lab: rLab, maestra: rMaestra, calidad: rCalidad, merma: rMerma, infper: rInfPer }[t];
   try { fn(); } catch (e) { document.getElementById('t-' + t).innerHTML = `<div class="card c-ROJO">Error al dibujar: ${esc(e.message)}</div>`; console.error(e); }
 }
 const W = () => (S.year === M.year ? Math.min(S.w2, M.lastWeek) : S.w2);
@@ -3046,6 +3065,147 @@ function rRecus() {
     options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: 'racimos' } }, y1: { position: 'right', grid: { display: false }, ticks: { callback: (v) => (v * 100).toFixed(1) + '%' } } } } });
   const lp = lotList.filter((x) => x.rha != null);
   chart('rc4', { type: 'bar', data: { labels: lp.map((x) => x.id), datasets: [{ label: 'Rec/ha', data: lp.map((x) => x.rha), backgroundColor: '#c62828', borderRadius: 3 }] }, options: { plugins: { legend: { display: false } } } });
+}
+
+// ===================== RECUSADOS · COMPARATIVO (año, período, semana, hacienda, defecto y lote) =====================
+const RX_DEF = { ys: null, w1: 1, w2: null, defs: [], lots: [], row: 'anio', col: '', m: 'n', g: 'bar', top: 15 };
+const RX_DIM = { anio: 'Año', per: 'Período', sem: 'Semana', finca: 'Hacienda', def: 'Defecto', lote: 'Lote' };
+const RX_MED = { n: 'Racimos', pct: '% de cortados', ha: 'Racimos/ha', sh: '% del total' };
+const RX_VISTAS = [['Año vs año', 'anio', ''], ['Semana × año', 'sem', 'anio'], ['Período × año', 'per', 'anio'], ['Hacienda × año', 'finca', 'anio'], ['Defecto × año', 'def', 'anio'], ['Lote × año', 'lote', 'anio'], ['Hacienda × defecto', 'finca', 'def'], ['Lote × defecto', 'lote', 'def'], ['Defecto × período', 'def', 'per']];
+const perOfW = (w) => Math.min(13, Math.floor((w - 1) / 4) + 1);
+// 2023: Previsora 1 y 2 sin separar en los lotes 1 a 6 -> ese año no hay dato por lote (no es cero)
+const rxSinLote = (y, l) => (y === 2023 ? /^(P1-|P2-[1-6]$)/.test(l) : /^P1\/2-/.test(l));
+const rxKey = { anio: (r) => r[0], per: (r) => perOfW(r[1]), sem: (r) => r[1], finca: (r) => r[2], def: (r) => r[4], lote: (r) => r[2] + '|' + (r[3] || 's/l') };
+function rxState() {
+  if (!S.rx) S.rx = Object.assign({}, RX_DEF, LS.get('rx', null) || {});
+  const x = S.rx, all = [...new Set((M.recus?.rows || []).map((r) => r[0]))].sort((a, b) => a - b);
+  x.ys = (x.ys || all).filter((y) => all.includes(y)); if (!x.ys.length) x.ys = all.slice();
+  if (!x.w2) x.w2 = M.lastWeek;
+  if (!RX_DIM[x.row]) x.row = 'anio'; if (x.col === x.row) x.col = '';
+  const fs = selFarms(); if (fs.length !== 1) x.lots = []; else { const ok = new Set(M.recus.rows.filter((r) => r[2] === fs[0]).map((r) => r[3] || 's/l')); x.lots = x.lots.filter((l) => ok.has(l)); }
+  return { x, all, fs };
+}
+function rxEngine(x, fs) {
+  const last = (y) => (y === M.year ? Math.min(x.w2, M.lastWeek) : x.w2);
+  const cm = {}; const cort = (f, y, w) => { const k = f + y + '-' + w; return k in cm ? cm[k] : (cm[k] = prodW(f, y, w)?.cortados || 0); };
+  const rows = M.recus.rows.filter((r) => x.ys.includes(r[0]) && r[1] >= x.w1 && r[1] <= last(r[0]) && fs.includes(r[2]) && (!x.defs.length || x.defs.includes(r[4])) && (!x.lots.length || x.lots.includes(r[3] || 's/l')));
+  // una hacienda cuenta en un año solo si cosechó dentro del rango (San Juan 2 y Tres Marías entran en 2026)
+  const act = {}; for (const y of x.ys) act[y] = fs.filter((f) => M.recus.rows.some((r) => r[0] === y && r[2] === f && r[1] >= x.w1 && r[1] <= last(y)) || range(x.w1, last(y)).some((w) => cort(f, y, w)));
+  const byLot = x.row === 'lote' || x.col === 'lote' || x.lots.length > 0;
+  const part = (q) => ({ ys: q.anio != null ? [q.anio] : x.ys, fs: q.finca != null ? [q.finca] : q.lote != null ? [q.lote.split('|')[0]] : fs,
+    ws: (y) => range(x.w1, last(y)).filter((w) => (q.sem == null || w === q.sem) && (q.per == null || perOfW(w) === q.per)) });
+  function cell(q, sub) {
+    const P = part(q); let any = false, c = 0, ha = 0;
+    for (const y of P.ys) { const ws = P.ws(y); if (!ws.length) continue;
+      for (const f of P.fs) { if (!act[y].includes(f)) continue; if (q.lote != null && rxSinLote(y, q.lote.split('|')[1])) continue; any = true;
+        if (x.m === 'pct' && !byLot) for (const w of ws) c += cort(f, y, w);
+        if (x.m === 'ha') { if (!byLot) ha += haOf(f, y) || 0; else for (const l of q.lote != null ? [q.lote.split('|')[1]] : x.lots.length ? x.lots : []) ha += loteHa(f, l) || 0; } } }
+    if (!any) return null;
+    const n = sum(sub.map((r) => r[5]));
+    if (x.m === 'pct') return byLot || !c ? null : sum(sub.filter((r) => cort(r[2], r[0], r[1])).map((r) => r[5])) / c;
+    if (x.m === 'ha') return ha ? n / ha : null;
+    return n;
+  }
+  return { rows, cell, act, byLot, last };
+}
+function rRecCmp() {
+  const el = $('#t-reccmp');
+  if (!(M.recus?.rows || []).length) { el.innerHTML = '<div class="card">No hay datos de racimos recusados. Pulse ⟳ Actualizar datos.</div>'; return; }
+  const { x, all, fs } = rxState(); const G = rxEngine(x, fs); const keep = window.scrollY;
+  if (G.byLot && x.m === 'pct') { x.m = 'ha'; return rRecCmp(); }
+  const save = () => { LS.set('rx', x); rRecCmp(); };
+  const lblOf = (d, k) => (d === 'anio' ? String(k) : d === 'per' ? 'P' + k : d === 'sem' ? 'S' + k : d === 'finca' ? NOM[k] : d === 'lote' ? (fs.length === 1 ? 'Lote ' : NOM[k.split('|')[0]] + ' · ') + k.split('|')[1] : k);
+  const fv = x.m === 'n' ? fmt.int : x.m === 'ha' ? fmt.d2 : (v) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed(x.m === 'pct' ? 2 : 1) + '%');
+  const K = (d) => { const g = new Map(); for (const r of G.rows) { const k = rxKey[d](r); g.set(k, (g.get(k) || 0) + r[5]); }
+    if (d === 'anio') return x.ys.slice().sort((a, b) => a - b);
+    if (d === 'sem' || d === 'per') return [...new Set(x.ys.flatMap((y) => range(x.w1, G.last(y)).map((w) => (d === 'sem' ? w : perOfW(w)))))].sort((a, b) => a - b);
+    if (d === 'finca') return fs.filter((f) => x.ys.some((y) => G.act[y].includes(f))).sort((a, b) => (g.get(b) || 0) - (g.get(a) || 0));
+    return [...g.keys()].sort((a, b) => g.get(b) - g.get(a)); };
+  let rk = K(x.row); const ck = x.col ? K(x.col) : [];
+  const idx = new Map(); const push = (k, r) => { const a = idx.get(k); if (a) a.push(r); else idx.set(k, [r]); };
+  for (const r of G.rows) { const a = rxKey[x.row](r); push('r' + a, r); if (x.col) { const b = rxKey[x.col](r); push('c' + b, r); push('x' + a + '~' + b, r); } }
+  const val = (a, b) => { const q = {}; if (a != null) q[x.row] = a; if (b != null) q[x.col] = b;
+    const sub = a != null && b != null ? idx.get('x' + a + '~' + b) : a != null ? idx.get('r' + a) : b != null ? idx.get('c' + b) : G.rows; const v = G.cell(q, sub || []);
+    if (x.m !== 'sh' || v == null) return v; const t = G.cell(b != null ? { [x.col]: b } : {}, (b != null ? idx.get('c' + b) : G.rows) || []); return t ? v / t : null; };
+  if (x.row === 'lote' && x.m === 'ha') { const o = new Map(rk.map((k) => [k, val(k) ?? -1])); rk = rk.slice().sort((a, b) => o.get(b) - o.get(a)); }
+  const nAll = rk.length; const cut = x.row === 'lote' && x.top && nAll > x.top; if (cut) rk = rk.slice(0, x.top);
+  const yv = x.col === 'anio' && ck.length > 1 ? [ck[ck.length - 2], ck[ck.length - 1]] : null;
+  const delta = (a, b) => (a == null || b == null ? null : x.m === 'pct' || x.m === 'sh' ? b - a : a ? b / a - 1 : null);
+  const dTxt = (d) => (d == null ? '—' : x.m === 'pct' || x.m === 'sh' ? (d >= 0 ? '+' : '') + (d * 100).toFixed(2) + ' pp' : fmt.sp(d));
+  const dTd = (d) => `<td class="${d == null ? '' : d > 0 ? 'c-ROJO' : d < 0 ? 'c-VERDE' : ''}">${dTxt(d)}</td>`;
+  const T = rk.map((a) => ({ a, t: val(a), v: ck.map((b) => val(a, b)) }));
+  const mx = Math.max(1e-9, ...T.flatMap((r) => (ck.length ? r.v : [r.t])).map((v) => v || 0));
+  const heat = (v) => (v ? ` style="background:rgba(198,40,40,${(0.04 + 0.38 * v / mx).toFixed(2)})"` : '');
+  const tot = G.rows.length ? val() : null;
+  // ---- controles ----
+  const chip = (g, k, n, on, dis) => `<button data-g="${g}" data-k="${esc(k)}" class="${on ? 'on' : ''}" aria-pressed="${!!on}"${dis ? ' disabled title="No hay racimos cortados por lote para calcular este porcentaje"' : ''}>${esc(n)}</button>`;
+  const line = (n, h) => `<div class="rxl"><span>${n}</span><div class="chips">${h}</div></div>`;
+  const defAll = (() => { const g = {}; for (const r of M.recus.rows) if (x.ys.includes(r[0]) && fs.includes(r[2])) g[r[4]] = (g[r[4]] || 0) + r[5]; for (const d of x.defs) g[d] = g[d] || 0; return Object.keys(g).sort((a, b) => g[b] - g[a]); })();
+  const lotAll = fs.length === 1 ? [...new Set(M.recus.rows.filter((r) => r[2] === fs[0] && x.ys.includes(r[0])).map((r) => r[3] || 's/l'))].sort(loteSort) : [];
+  const perOn = x.w1 === 1 && (x.w2 >= M.lastWeek) ? 0 : range(1, 13).find((p) => x.w1 === (p - 1) * 4 + 1 && x.w2 === (p === 13 ? 53 : p * 4)) || -1;
+  // ---- KPI por año, mismas semanas ----
+  const kp = x.ys.slice().sort((a, b) => a - b).map((y, i, A) => { const R = G.rows.filter((r) => r[0] === y); const n = sum(R.map((r) => r[5])); const p = i ? sum(G.rows.filter((r) => r[0] === A[i - 1]).map((r) => r[5])) : null;
+    const c = G.byLot ? 0 : sum(G.act[y].map((f) => sum(range(x.w1, G.last(y)).map((w) => prodW(f, y, w)?.cortados || 0)))); const g = {}; for (const r of R) g[r[4]] = (g[r[4]] || 0) + r[5]; const top = Object.keys(g).sort((a, b) => g[b] - g[a])[0];
+    return `<div class="kpi"><div class="l">Recusados ${y} · S${x.w1}–S${G.last(y)}</div><div class="v">${fmt.int(n)}</div><div class="s">${p ? `<span class="${n > p ? 'down' : 'up'}">${fmt.sp(n / p - 1)}</span> vs ${A[i - 1]} · ` : ''}${c ? (100 * sum(R.filter((q) => prodW(q[2], q[0], q[1])?.cortados).map((q) => q[5])) / c).toFixed(2) + '% de cortados · ' : ''}${top ? `mayor: ${esc(top)}` : 'sin recusados'}</div></div>`; }).join('');
+  // ---- avisos ----
+  const notas = []; const nuevas = x.ys.length > 1 ? fs.filter((f) => x.ys.some((y) => G.act[y].includes(f)) && x.ys.some((y) => !G.act[y].includes(f))) : [];
+  if (nuevas.length) notas.push(`${nuevas.map((f) => `<b>${NOM[f]}</b> (${x.ys.filter((y) => G.act[y].includes(f)).join(', ')})`).join(' y ')} no tiene${nuevas.length > 1 ? 'n' : ''} registro en todos los años elegidos y sube${nuevas.length > 1 ? 'n' : ''} el total de los años en que aparece${nuevas.length > 1 ? 'n' : ''}. ${fs.length > nuevas.length ? '<button id="rxExc">Comparar sin ' + (nuevas.length > 1 ? 'ellas' : 'ella') + '</button>' : ''}`);
+  if (x.ys.includes(M.year) && x.ys.length > 1 && x.w2 > M.lastWeek) notas.push(`${M.year} llega solo a la semana ${M.lastWeek}; los demás años incluyen hasta la S${x.w2}. Para comparar las mismas semanas use S${x.w1}–S${M.lastWeek}.`);
+  if (x.ys.includes(2023) && fs.includes('PREVISORA 1-2') && G.byLot) notas.push('En 2023 Previsora 1 y 2 se registraron juntas: los lotes 1 a 6 de ese año aparecen como <b>P1/2</b> porque no se puede saber a cuál pertenecen.');
+  if (G.byLot) notas.push('Por lote se puede ver racimos, racimos/ha o % del total. El % de cortados no está disponible: los racimos cortados no se registran por lote.');
+  el.innerHTML = `<style>.rxl{display:flex;gap:10px;align-items:flex-start;padding:5px 0}.rxl>span{flex:0 0 92px;font-size:12px;color:var(--muted);padding-top:7px}.rxl .chips{flex:1;min-width:0}.rxl .chips button{padding:5px 10px;font-size:12.5px}.rxl .chips button:disabled{cursor:not-allowed}.rxl input{font:inherit;width:62px;padding:4px 6px;border:1px solid var(--line);border-radius:7px}.rxl .wk{display:inline-flex;gap:5px;align-items:center;font-size:12.5px;color:var(--muted)}@media(max-width:640px){.rxl{display:block}.rxl>span{display:block;padding:2px 0 4px}}</style>
+  <div class="card">
+    ${line('Vista rápida', RX_VISTAS.map(([n, r, c], i) => chip('vista', i, n, x.row === r && x.col === c)).join(''))}
+    ${line('Filas', Object.entries(RX_DIM).map(([k, n]) => chip('row', k, n, x.row === k)).join(''))}
+    ${line('Comparar por', [['', 'Solo total'], ['anio', 'Año'], ['per', 'Período'], ['finca', 'Hacienda'], ['def', 'Defecto']].filter(([k]) => k !== x.row).map(([k, n]) => chip('col', k, n, x.col === k)).join(''))}
+    ${line('Medida', Object.entries(RX_MED).map(([k, n]) => chip('m', k, n, x.m === k, k === 'pct' && G.byLot)).join(''))}
+    <details id="rxF" ${(S.rxOpen ?? window.innerWidth > 760) ? 'open' : ''}><summary style="cursor:pointer;color:var(--verde);font-weight:600;padding:6px 0">Filtros</summary>
+    ${line('Años', all.map((y) => chip('ys', y, y, x.ys.includes(y))).join(''))}
+    ${line('Período', chip('per', 0, 'Todos', perOn === 0) + range(1, 13).map((p) => chip('per', p, 'P' + p, perOn === p)).join(''))}
+    ${line('Semanas', `<span class="wk">desde <input type="number" id="rxW1" aria-label="Semana desde" min="1" max="53" value="${x.w1}"> hasta <input type="number" id="rxW2" aria-label="Semana hasta" min="1" max="53" value="${x.w2}"></span>`)}
+    ${line('Haciendas', chip('farm', '__ALL', 'Todas', fs.length === E.FARMS.length) + E.FARMS.map((f) => chip('farm', f, NOM[f], fs.length < E.FARMS.length && fs.includes(f))).join(''))}
+    ${line('Defectos', chip('def', '', 'Todos', !x.defs.length) + defAll.map((d) => chip('def', d, d, x.defs.includes(d))).join(''))}
+    ${line('Lotes', fs.length === 1 ? chip('lot', '', 'Todos', !x.lots.length) + lotAll.map((l) => chip('lot', l, l, x.lots.includes(l))).join('') : '<span class="note" style="margin:0;padding-top:6px">Elija una sola hacienda para filtrar por lote.</span>')}
+    </details>
+    <div style="padding-top:6px"><button class="sec" id="rxReset">Restablecer</button></div>
+  </div>
+  <p class="note" style="margin:10px 0">Este comparativo usa sus propios años y semanas, no los de la barra superior. Las haciendas sí son las mismas.</p>
+  <div class="kpis">${kp}</div>
+  ${notas.length ? `<div class="alerts" style="margin-top:12px">${notas.map((n) => `<div class="alert AMARILLO">${n}</div>`).join('')}</div>` : ''}
+  <div class="card" style="margin-top:14px"><div class="toolbar" style="justify-content:space-between"><h3>${{ n: 'Racimos recusados', pct: '% de racimos recusados sobre cortados', ha: 'Racimos recusados por hectárea,', sh: 'Participación en los recusados' }[x.m]} por ${RX_DIM[x.row].toLowerCase()}${x.col ? ' y ' + RX_DIM[x.col].toLowerCase() : ''} · S${x.w1}–S${x.w2}</h3>
+    <div class="chips">${[['bar', 'Barras'], ['stack', 'Apilado'], ['line', 'Líneas']].map(([k, n]) => chip('g', k, n, x.g === k)).join('')}</div></div>
+    <div id="rxMsg"></div><div class="chart tall"><canvas id="rx1" role="img" aria-label="Gráfico comparativo de racimos recusados; los valores están en la tabla siguiente"></canvas></div></div>
+  <div class="card" style="margin-top:14px">${x.row === 'lote' ? `<div class="toolbar"><span class="note" style="margin:0">Mostrando ${rk.length} de ${nAll} lotes, de mayor a menor</span><div class="chips">${[[15, '15'], [30, '30'], [0, 'Todos']].map(([k, n]) => chip('top', k, n, x.top === k)).join('')}</div></div>` : ''}
+    <div class="scroll tall"><table class="t"><tr><th class="l">${RX_DIM[x.row]}</th>${ck.map((b) => `<th>${esc(lblOf(x.col, b))}</th>`).join('')}${yv ? `<th>${yv[1]} vs ${yv[0]}</th>` : ''}${x.col && x.m === 'n' || !x.col ? `<th>${x.col ? 'Total' : RX_MED[x.m]}</th>` : ''}${!x.col && x.m === 'n' ? '<th>% del total</th>' : ''}${!x.col && x.row === 'anio' ? '<th>Variación</th>' : ''}</tr>
+    ${G.rows.length ? T.map((r, i) => `<tr><td class="l">${esc(lblOf(x.row, r.a))}</td>${r.v.map((v) => `<td${heat(v)}>${fv(v)}</td>`).join('')}${yv ? dTd(delta(r.v[r.v.length - 2], r.v[r.v.length - 1])) : ''}${x.col && x.m === 'n' || !x.col ? `<td${x.col ? '' : heat(r.t)}><b>${fv(r.t)}</b></td>` : ''}${!x.col && x.m === 'n' ? `<td>${tot ? fmt.p1(r.t / tot) : '—'}</td>` : ''}${!x.col && x.row === 'anio' ? dTd(i ? delta(T[i - 1].t, r.t) : null) : ''}</tr>`).join('') : '<tr><td class="l">No hay recusados con estos filtros. Pruebe con más semanas o quite un filtro.</td></tr>'}
+    ${G.rows.length && x.row !== 'anio' && !(G.byLot && x.m === 'ha' && !x.lots.length) ? (() => { const tv = ck.map((b) => val(null, b)); return `<tr style="font-weight:700"><td class="l">Total${cut ? ' (todos los lotes)' : ''}</td>${tv.map((v) => `<td>${fv(v)}</td>`).join('')}${yv ? dTd(x.m === 'sh' ? null : delta(tv[tv.length - 2], tv[tv.length - 1])) : ''}${x.col && x.m === 'n' || !x.col ? `<td>${fv(tot)}</td>` : ''}${!x.col && x.m === 'n' ? '<td>100%</td>' : ''}</tr>`; })() : ''}</table></div>
+    <p class="note" style="margin:8px 0 0">${{ n: 'Suma de racimos recusados.', pct: 'Recusados ÷ racimos cortados de las mismas semanas y haciendas. Umbral 1%.', ha: 'Recusados ÷ hectáreas. Si una celda reúne varios años, es el promedio por año.', sh: 'Participación de cada fila dentro de su columna.' }[x.m]} Rojo en la variación = aumentaron los recusados. Fuentes: Informes\\IA\\Recusados\\BaseRecusados (años anteriores) y Producción\\Recusados\\Parametros Recusados (${M.year}).</p></div>`;
+  // ---- eventos ----
+  el.querySelectorAll('button[data-g]').forEach((b) => (b.onclick = () => {
+    const g = b.dataset.g, k = b.dataset.k; const tog = (a, v) => (a.includes(v) ? a.filter((z) => z !== v) : [...a, v]);
+    if (g === 'farm') { document.querySelectorAll('#fFarms button').forEach((z) => { if (z.dataset.f === k) z.click(); }); return; }
+    if (g === 'vista') { x.row = RX_VISTAS[k][1]; x.col = RX_VISTAS[k][2]; x.g = x.row === 'sem' ? 'line' : x.col === 'def' ? 'stack' : 'bar'; }
+    else if (g === 'row') { x.row = k; if (x.col === k) x.col = ''; } else if (g === 'col' || g === 'm' || g === 'g') x[g] = k;
+    else if (g === 'top') x.top = +k; else if (g === 'ys') { const n = tog(x.ys, +k); if (n.length) x.ys = n; }
+    else if (g === 'per') { const p = +k; if (p) { x.w1 = (p - 1) * 4 + 1; x.w2 = p === 13 ? 53 : p * 4; } else { x.w1 = 1; x.w2 = M.lastWeek; } }
+    else if (g === 'def') x.defs = k ? tog(x.defs, k) : []; else if (g === 'lot') x.lots = k ? tog(x.lots, k) : [];
+    save(); const nb = [...el.querySelectorAll('button[data-g]')].find((z) => z.dataset.g === g && z.dataset.k === k); if (nb) nb.focus({ preventScroll: true });
+  }));
+  const wk = () => { x.w1 = Math.max(1, Math.min(53, Math.round(+$('#rxW1').value) || 1)); x.w2 = Math.max(x.w1, Math.min(53, Math.round(+$('#rxW2').value) || x.w1)); save(); };
+  $('#rxW1').onchange = wk; $('#rxW2').onchange = wk; $('#rxF summary').onclick = () => { S.rxOpen = !$('#rxF').open; };
+  $('#rxReset').onclick = () => { S.rx = Object.assign({}, RX_DEF); LS.set('rx', null); const b = document.querySelector('#fFarms button[data-f="__ALL"]'); if (b) b.click(); else rRecCmp(); };
+  if ($('#rxExc')) $('#rxExc').onclick = () => { S.farms = fs.filter((f) => !nuevas.includes(f)); LS.set('farms', S.farms); drawFarmChips(); renderAll(); };
+  // ---- gráfico ----
+  const pc = x.m === 'pct' || x.m === 'sh'; const lim = 8; const sk = ck.slice(0, x.col === 'anio' || x.col === 'per' || x.col === 'finca' ? 13 : lim);
+  if (sk.length < ck.length) $('#rxMsg').innerHTML = `<p class="note">El gráfico muestra los ${lim} defectos principales; la tabla los incluye todos.</p>`;
+  const colr = (b, i) => (x.col === 'anio' ? YEAR_COL(b, M.year) : x.col === 'finca' ? FARM_COL[E.FARMS.indexOf(b)] : DEF_COL[i % DEF_COL.length]);
+  const line1 = x.g === 'line', st = x.g === 'stack';
+  const ds = (n, data, c) => ({ type: line1 ? 'line' : 'bar', label: n, data, backgroundColor: c, borderColor: c, borderWidth: line1 ? 2 : 0, pointRadius: line1 ? 2 : 0, borderRadius: line1 ? 0 : 3, spanGaps: false, stack: st ? 's' : undefined });
+  const dsets = x.col ? sk.map((b, i) => ds(lblOf(x.col, b), T.map((r) => r.v[i]), colr(b, i))) : [ds(RX_MED[x.m], T.map((r) => r.t), x.row === 'anio' && !line1 ? T.map((r) => YEAR_COL(r.a, M.year)) : '#1f5130')];
+  if (x.m === 'pct' && !x.defs.length && x.row !== 'def' && x.col !== 'def' && !st) dsets.push(refLine('Umbral 1%', 0.01, T.length, '#c62828'));
+  chart('rx1', { type: line1 ? 'line' : 'bar', data: { labels: T.map((r) => lblOf(x.row, r.a)), datasets: dsets }, options: { scales: { x: { stacked: st, ticks: { autoSkip: x.row === 'sem' } }, y: { stacked: st, beginAtZero: true, title: { display: true, text: RX_MED[x.m] }, ticks: pc ? { callback: (v) => (v * 100).toFixed(1) + '%' } : {} } },
+    plugins: { legend: { display: dsets.length > 1 }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fv(c.raw)}` } } } } });
+  if (Math.abs(window.scrollY - keep) > 2) window.scrollTo(0, keep);
 }
 
 // ===================== MERMA: cajas perdidas por proceso, recusados, campo (recobro) y sobrepeso =====================
