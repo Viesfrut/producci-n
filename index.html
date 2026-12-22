@@ -3400,7 +3400,7 @@ async function deliverFile(name, blob, fallback) {
   fallback(); return 'saved';
 }
 // ===================== INFORMES EN PDF (semanal de producción y control Sigatoka) =====================
-const SUPER = [['Juan Santana', ['PORVENIR', 'PAULITA', 'FRUTA DE PAN']], ['Ing. Javier García', ['PREVISORA 3', 'PREVISORA 1-2', 'M. AUXILIADORA']], ['', ['SAN JUAN 2', 'SAN JUAN 3']], ['Tres Marías', ['TRES MARIAS']]];
+const SUPER = [['Juan Santana', ['PORVENIR', 'PAULITA', 'FRUTA DE PAN']], ['—', ['PREVISORA 3', 'PREVISORA 1-2', 'M. AUXILIADORA']], ['—', ['SAN JUAN 2', 'SAN JUAN 3']], ['Tres Marías', ['TRES MARIAS']]];
 const RED_F = ['SAN JUAN 2', 'TRES MARIAS'];
 const RP = { verde: [21, 107, 77], amar: [245, 197, 24], amarClaro: [255, 242, 0], naranja: [249, 199, 79] };
 const n2 = (v) => (v == null || !isFinite(v) ? '' : v.toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -4308,7 +4308,7 @@ async function openAppPanel() {
   ${kr ? `<h3>Usuarios con acceso (${users.length})</h3>
   <table class="t"><tr><th>Usuario</th><th>Rol</th><th>Creado</th><th></th></tr>${users.map((u, i) => `<tr><td>${esc(u.u || '(sin nombre)')}</td><td>${esc(u.rol || '')}</td><td>${u.creado ? new Date(u.creado).toLocaleDateString('es-EC') : ''}</td><td>${users.length > 1 ? `<button class="ghost" data-del="${i}">Quitar</button>` : ''}</td></tr>`).join('')}</table>
   <h3>Agregar usuario</h3>
-  <div class="row"><input type="text" id="nuU" placeholder="usuario (ej. jgarcia)" autocapitalize="none"><input type="text" id="nuP" placeholder="contraseña (mín. 8)"><button class="ghost" id="nuG">Generar clave</button><button class="primary" id="nuA">Agregar</button></div>
+  <div class="row"><input type="text" id="nuU" placeholder="usuario (ej. jperez)" autocapitalize="none"><input type="text" id="nuP" placeholder="contraseña (mín. 8)"><button class="ghost" id="nuG">Generar clave</button><button class="primary" id="nuA">Agregar</button></div>
   <p class="note">Anote la contraseña y entréguela a la persona: no se guarda en ningún lado y no se puede recuperar (si la olvida, quítelo y vuelva a agregarlo). Después de agregar o quitar usuarios, publique los datos.</p>
   <h3>Publicar datos (cada semana, después de ⟳ Actualizar)</h3>
   <div class="row"><button class="primary" id="pub">🔒 Generar datos.enc</button><button class="ghost" id="krExp">Respaldo de llaves</button></div>
