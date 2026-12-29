@@ -208,6 +208,7 @@ td.bg-ROJO{background:var(--rojo2)!important}td.bg-AMARILLO{background:var(--amb
   <button data-t="per">Comparativo por periodo</button>
   <button data-t="esc">Escalera · edad y color</button>
   <button data-t="gpp">Parámetros de producción</button>
+  <button data-t="rend">Rendimiento de personal</button>
   <button data-t="merma">Merma · cajas perdidas</button>
   <button data-t="grec">Recusados</button>
   <button data-t="sig">Sigatoka</button>
@@ -234,6 +235,7 @@ td.bg-ROJO{background:var(--rojo2)!important}td.bg-AMARILLO{background:var(--amb
   <section class="tab" id="t-peso"></section>
   <section class="tab" id="t-pedad"></section>
   <section class="tab" id="t-prod"></section>
+  <section class="tab" id="t-rend"></section>
   <section class="tab" id="t-merma"></section>
   <section class="tab" id="t-recus"></section>
   <section class="tab" id="t-reccmp"></section>
@@ -907,8 +909,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     const ws = sheet(wb, /par.metros/i); const rows = rowsOf(ws);
     const h = (rows[0] || []).map(up); const ix = (re) => h.findIndex((x) => re.test(x));
     const c = { fecha: 0, cod: 1, edad8: ix(/EDAD 8$/), total: ix(/^TOTAL RACIMOS CORTADOS/), recus: ix(/^RACIMOS RECUSADOS/), proc: ix(/^TOTAL RACIMOS PROCESADOS/),
-      area: ix(/^AREA CORTADA/), c1: ix(/^CAJAS 1RA/), c2: ix(/^CAJAS 2DA/), peso: ix(/^PROMEDIO PESO RACIMO/), sem: ix(/^SEMANA$/), sinc: ix(/SIN CINTA/), merma: ix(/^MERMA$/), dia: ix(/^DIA$/), rha: ix(/^RACIMOS \/ HECT/) };
-    const prod = {}, cohort = {}, pe = {};
+      area: ix(/^AREA CORTADA/), c1: ix(/^CAJAS 1RA/), c2: ix(/^CAJAS 2DA/), peso: ix(/^PROMEDIO PESO RACIMO/), sem: ix(/^SEMANA$/), sinc: ix(/SIN CINTA/), merma: ix(/^MERMA$/), dia: ix(/^DIA$/), rha: ix(/^RACIMOS \/ HECT/),
+      pcu: ix(/^NUMERO PERSONAS CUADRILLA$/), pco: ix(/^PERSONAS COSECHA$/), hrs: ix(/^HORAS TRABAJADAS$/), pem: ix(/^PERSONAS EMBALADOR$/), emp: ix(/^EMPAQUE$/) };
+    const prod = {}, cohort = {}, pe = {}, rend = [];
     const cA = { peso: {}, cal: {}, manos: {}, dedo: {} };
     for (let a = 9; a <= 16; a++) { cA.peso[a] = ix(new RegExp('^PESO RACIMO EDAD ' + a + '$')); cA.cal[a] = ix(new RegExp('^CALIBRACION SUBBASAL EDAD ' + a + '$')); cA.manos[a] = ix(new RegExp('^NUMERO MANOS EDAD ' + a + '$')); cA.dedo[a] = ix(new RegExp('^LARGO DEDO EDAD ' + a + '$')); }
     const add = (o, k, v) => { o[k] = (o[k] || 0) + (v || 0); };
@@ -925,6 +928,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const P = (((prod[farm] = prod[farm] || {})[y] = prod[farm][y] || {})[w] = prod[farm][y][w] || {});
       add(P, 'cortados', num(r[c.total])); add(P, 'recusados', num(r[c.recus])); add(P, 'procesados', num(r[c.proc]));
       add(P, 'cajas', (num(r[c.c1]) || 0) + (num(r[c.c2]) || 0)); add(P, 'area', num(r[c.area])); add(P, 'sinCinta', num(r[c.sinc]));
+      // rendimiento de personal: un registro por proceso (finca, año, semana, cuadrilla, fecha, cajas 1ra, racimos cortados, personas cuadrilla, personas cosecha, horas, embaladores)
+      if (c.hrs >= 0 && c.emp >= 0) { const e = up(r[c.emp]); const g = (k) => { const v = c[k] >= 0 ? num(r[c[k]]) : null; return v == null ? null : Math.round(v * 100) / 100; };
+        if (e) rend.push([farm, y, w, e.charAt(0) + e.slice(1).toLowerCase(), d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate(), g('c1'), g('total'), g('pcu'), g('pco'), g('hrs'), g('pem')]); }
       const pr = num(r[c.peso]), np = num(r[c.proc]);
       if (pr && np) { add(P, 'pesoX', pr * np); add(P, 'pesoN', np); }
       // MERMA (% de peso no aprovechado en empacadora); antes de sep-2025 la columna tenía otro significado
@@ -950,7 +956,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     for (const f of Object.keys(pe)) for (const y of Object.keys(pe[f])) for (const w of Object.keys(pe[f][y])) for (const a of Object.keys(pe[f][y][w])) {
       const e = pe[f][y][w][a]; pe[f][y][w][a] = [e.n, e.pN ? R2(e.pX / e.pN) : null, e.cN ? R2(e.cX / e.cN) : null, e.mN ? R2(e.mX / e.mN) : null, e.dN ? R2(e.dX / e.dN) : null];
     }
-    return { prod, cohort, pesoEdad: pe };
+    return { prod, cohort, pesoEdad: pe, rend };
   }
 
   // ---------- fertilización: programa y entregas ----------
@@ -1364,7 +1370,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (books.enfLote) for (const [y, wb] of Object.entries(books.enfLote)) { try { M.enfLote[y] = parseEnfLote(wb); } catch (e) { M.errors.push(`enfunde por lote ${y}: ${e.message}`); } }
     M.pdSem = {};
     if (books.pdSem) for (const [k, wb] of Object.entries(books.pdSem)) { try { const r = parsePdSem(wb); if (r && r.sem) { const kk = +k > 200000 ? +k : (r.anio || Math.floor(k / 100)) * 100 + r.sem; r.anio = Math.floor(kk / 100); r.sem = kk % 100; M.pdSem[kk] = r; } } catch (e) { M.errors.push(`reporte semanal ${k}: ${e.message}`); } }
-    const P = safe('prod', parseProd) || { prod: {}, cohort: {}, pesoEdad: {} }; M.prod = P.prod; M.cohort = P.cohort; M.pesoEdad = P.pesoEdad || {};
+    const P = safe('prod', parseProd) || { prod: {}, cohort: {}, pesoEdad: {} }; M.prod = P.prod; M.cohort = P.cohort; M.pesoEdad = P.pesoEdad || {}; M.rend = P.rend || [];
     M.sioma = books.sioma || null;
     M.perfil = books.perfil || (books.sioma && books.sioma.perfil) || null;
     const FP = safe('fertProg', parseFertProg) || { programa: {}, entregas: {} }; M.fertProg = FP.programa; M.entregas = FP.entregas;
@@ -1840,7 +1846,7 @@ function renderAll() { showTab(); rendered.clear(); renderTab(S.tab); }
 const rendered = new Set();
 function renderTab(t) {
   if (!M) return;
-  const fn = { resumen: rResumen, cajas: () => rHist('cajas'), enfunde: () => rHist('enfunde'), recus: rRecus, reccmp: rRecCmp, enflote: rEnfLote, esc: rEsc, per: rPer, peso: rPeso, pedad: rPEdad, prod: rProd, sig: rSig, lluvia: rLluvia, fert: rFert, lab: rLab, maestra: rMaestra, calidad: rCalidad, merma: rMerma, infper: rInfPer }[t];
+  const fn = { resumen: rResumen, cajas: () => rHist('cajas'), enfunde: () => rHist('enfunde'), recus: rRecus, reccmp: rRecCmp, enflote: rEnfLote, esc: rEsc, per: rPer, peso: rPeso, pedad: rPEdad, prod: rProd, sig: rSig, lluvia: rLluvia, fert: rFert, lab: rLab, maestra: rMaestra, calidad: rCalidad, merma: rMerma, infper: rInfPer, rend: rRend }[t];
   try { fn(); } catch (e) { document.getElementById('t-' + t).innerHTML = `<div class="card c-ROJO">Error al dibujar: ${esc(e.message)}</div>`; console.error(e); }
 }
 const W = () => (S.year === M.year ? Math.min(S.w2, M.lastWeek) : S.w2);
@@ -2299,6 +2305,134 @@ function rProd() {
   const rr = cw.map((w) => cohortRec(farms, y, w)?.r ?? null);
   chart('p3', { type: 'bar', data: { labels: cw.map((w) => 'S' + w), datasets: [{ label: 'Recobro', data: rr, backgroundColor: rr.map((r) => (r == null ? '#ccc' : r < 0.95 || r > 1.02 ? '#e57373' : r < 0.98 ? '#f2b705' : '#43a047')), borderRadius: 4 }, refLine('Meta 98%', 0.98, cw.length, '#1f5130')] },
     options: { scales: { y: { min: 0.7, max: 1.15, ticks: { callback: (v) => Math.round(v * 100) + '%' } } }, plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.p1(c.raw)}` } } } } });
+}
+
+// ===================== RENDIMIENTO DE PERSONAL (cosecha y empaque) =====================
+const RD_IND = {
+  chh: { n: 'Cajas/Hombre/Hora', f: fmt.d2, up: 1, d: 'cajas ÷ (personas cuadrilla × horas)' },
+  che: { n: 'Cajas/Hora/Embalador', f: fmt.d2, up: 1, d: 'cajas ÷ (horas × embaladores)' },
+  rhh: { n: 'Racimos/Hora/Hombre', f: fmt.d2, up: 1, d: 'racimos cortados ÷ (horas × personas cosecha)' },
+  ccu: { n: 'Cajas/Hombre/Cuadrilla', f: fmt.d2, up: 1, d: 'cajas ÷ personas cuadrilla' },
+  rh: { n: 'Racimos/Hombre', f: fmt.d2, up: 1, d: 'racimos cortados ÷ personas cosecha' },
+  hrs: { n: 'Horas Trabajadas', f: fmt.d2, up: 0, d: 'horas por proceso' },
+  cu: { n: 'Personas/Cuadrilla', f: fmt.d1, up: 0, d: 'personas de la cuadrilla por proceso' },
+  co: { n: 'Personas/Cosecha', f: fmt.d1, up: 0, d: 'personas en cosecha por proceso' },
+};
+const RD_DIM = { sem: 'Semana', per: 'Periodo', finca: 'Finca', emp: 'Cuadrilla', anio: 'Año' };
+const RD_EQ = { 1: 'Molina', 2: 'Quimi', 3: 'Eventual' };
+let RDM = null, RDC = null;
+// cada proceso: [finca, año, semana, cuadrilla, fecha aaaammdd, cajas, racimos cortados, personas cuadrilla, personas cosecha, horas, embaladores]
+function rdRows() {
+  if (RDM === M && RDC) return RDC;
+  RDC = (M.rend || []).map((a) => {
+    const [f, y, w, emp, fec, c0, r0, cu0, co0, h0, e0] = a; const why = [];
+    let c = c0 || null, r = r0 || null, cu = cu0 || null, co = co0 || null, h = h0, e = e0 || null;
+    if (!h) h = null; else if (h < 0 || h > 16) { why.push(`horas ${fmt.d2(h)}`); h = null; }
+    if (r && c && c / r > 1.5) { why.push(`${fmt.int(c)} cajas con ${fmt.int(r)} racimos`); if (cu && c / cu > 90) c = null; else r = null; }
+    if (cu && c && c / cu > 90) { why.push(`${fmt.d1(c / cu)} cajas por hombre`); c = null; }
+    if (c && h && ((e && c / h / e > 90) || (cu && c / cu / h > 11))) { why.push(`${fmt.d1(c / h)} cajas por hora`); h = null; }
+    if (co && co > 60) { why.push(`${fmt.int(co)} personas en cosecha`); co = null; }
+    if (co && r && r / co > 160) { why.push(`${fmt.int(r)} racimos con ${fmt.int(co)} personas en cosecha`); r = null; co = null; }
+    if (co && r && h && r / co / h > 25) { why.push(`${fmt.d1(r / co / h)} racimos por hora por hombre`); co = null; }
+    const o = { f, y, w, per: Math.min(13, Math.ceil(w / 4)), emp0: emp, fec, c, r, cu, co, h, e, why, raw: a };
+    o.v = { chh: c && cu && h ? c / cu / h : null, che: c && e && h ? c / h / e : null, rhh: r && co && h ? r / h / co : null, ccu: c && cu ? c / cu : null, rh: r && co ? r / co : null, hrs: h, cu, co };
+    o.jk = fec + '|' + emp + '|' + cu0 + '|' + h0; // misma jornada compartida entre dos fincas
+    return o; });
+  RDM = M; return RDC;
+}
+const rdEmp = (r) => (S.rdEq && RD_EQ[r.emp0] ? RD_EQ[r.emp0] : /^\d+$/.test(r.emp0) ? 'Cuadrilla ' + r.emp0 : r.emp0);
+const RD_KEY = { sem: (r) => r.w, per: (r) => r.per, finca: (r) => r.f, emp: rdEmp, anio: (r) => r.y };
+function rdVal(list, k) {
+  if (!list || !list.length) return null;
+  if (S.rdCalc !== 'pond' || k === 'hrs' || k === 'cu' || k === 'co') { let s = 0, n = 0; const seen = new Set();
+    for (const r of list) { const v = r.v[k]; if (v == null) continue; if (S.rdCalc === 'pond') { if (seen.has(r.jk)) continue; seen.add(r.jk); } s += v; n++; } return n ? s / n : null; }
+  const D = { chh: (r) => r.cu * r.h, che: (r) => r.e * r.h, rhh: (r) => r.co * r.h, ccu: (r) => r.cu, rh: (r) => r.co }[k]; const num = k === 'rhh' || k === 'rh' ? 'r' : 'c';
+  let a = 0, b = 0; const seen = new Set();
+  for (const r of list) { if (r.v[k] == null) continue; a += r[num]; if (seen.has(r.jk)) continue; seen.add(r.jk); b += D(r); } return b ? a / b : null;
+}
+const rdLabels = { id: 'rdLabels', afterDatasetsDraw(ch) {
+  const { ctx } = ch; ctx.save(); ctx.fillStyle = '#26332b'; ctx.font = '600 10.5px "Segoe UI",system-ui,Arial,sans-serif';
+  ch.data.datasets.forEach((ds, i) => { const m = ch.getDatasetMeta(i); if (m.hidden || m.type !== 'bar') return;
+    m.data.forEach((b, j) => { const v = ds.data[j]; if (v == null) return; const t = (ds.fv || fmt.d1)(v); const w = b.width; if (w < 9) return; ctx.save(); ctx.translate(b.x, b.y - 4);
+      if (ctx.measureText(t).width > w + 3) { ctx.rotate(-Math.PI / 2); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; } else { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; }
+      ctx.fillText(t, 0, 0); ctx.restore(); }); }); ctx.restore(); } };
+function rRend() {
+  const el = $('#t-rend'); const all = rdRows();
+  if (!all.length) { el.innerHTML = '<div class="card">Los datos cargados todavía no traen el rendimiento de personal. Pulse ⟳ Actualizar datos.</div>'; return; }
+  const farms = selFarms(), y = S.year, w1 = S.w1, w2 = W(); const keep = window.scrollY;
+  const dim = RD_DIM[S.rdDim] ? S.rdDim : (S.rdDim = LS.get('rdDim', 'sem')); if (S.rdCalc == null) S.rdCalc = LS.get('rdCalc', 'simple'); if (S.rdEq == null) S.rdEq = LS.get('rdEq', false);
+  const ind = RD_IND[S.rdInd] ? S.rdInd : (S.rdInd = 'chh');
+  const conDatos = new Set(all.map((r) => r.y)); const yrsDat = [...conDatos].sort((a, b) => a - b);
+  const years = [y, ...S.cmp.slice().sort((a, b) => b - a)].filter((v) => conDatos.has(v)); const py = years.find((v) => v < y);
+  const base = all.filter((r) => farms.includes(r.f) && r.w >= w1 && r.w <= w2);
+  const emps = [...new Set(base.filter((r) => years.includes(r.y)).map(rdEmp))].sort((a, b) => /^Cuadrilla/.test(a) - /^Cuadrilla/.test(b) || a.localeCompare(b));
+  S.rdEmp = (S.rdEmp || []).filter((e) => emps.includes(e));
+  const L = S.rdEmp.length ? base.filter((r) => S.rdEmp.includes(rdEmp(r))) : base;
+  const G = (d) => { const m = new Map(); for (const r of L) { const k = RD_KEY[d](r) + '~' + r.y; const a = m.get(k); if (a) a.push(r); else m.set(k, [r]); } return m; };
+  const keysOf = (d) => (d === 'sem' ? range(w1, w2) : d === 'per' ? [...new Set(range(w1, w2).map((w) => Math.min(13, Math.ceil(w / 4))))] : d === 'finca' ? farms.filter((f) => L.some((r) => r.f === f && years.includes(r.y))) : d === 'anio' ? yrsDat : emps.filter((e) => !S.rdEmp.length || S.rdEmp.includes(e)));
+  const lbl = (d, k) => (d === 'sem' ? 'S' + k : d === 'per' ? 'P' + k : d === 'finca' ? NOM[k] : String(k));
+  const g = G(dim), ks = keysOf(dim); const byY = (yy) => L.filter((r) => r.y === yy);
+  const dl = (a, b) => (a != null && b ? a / b - 1 : null);
+  const dH = (k, d) => (d == null ? '' : `<span class="${!RD_IND[k].up ? 'note' : d >= 0 ? 'up' : 'down'}" style="font-size:11px">${fmt.sp(d)}</span>`);
+  const btn = (a, k, n, on) => `<button data-a="${a}" data-k="${esc(k)}" class="${on ? 'on' : ''}" aria-pressed="${!!on}">${esc(n)}</button>`;
+  const Y0 = byY(y), Y1 = py ? byY(py) : [];
+  const kp = Object.entries(RD_IND).map(([k, o]) => { const a = rdVal(Y0, k), b = rdVal(Y1, k); return `<div class="kpi rdk ${k === ind ? 'amarillo' : ''}" data-ind="${k}" role="button" tabindex="0" title="Ver ${o.n} en la tabla"><div class="l">${o.n}</div><div class="v">${o.f(a)}</div><div class="s">${b != null ? dH(k, dl(a, b)) + ` vs ${o.f(b)} en ${py}` : 'sin año para comparar'}</div></div>`; }).join('');
+  // avisos
+  const notas = []; const sinY = [y, ...S.cmp].filter((v) => !conDatos.has(v)); if (sinY.length) notas.push(`La base de personal empieza en ${yrsDat[0]}: no hay datos de ${sinY.join(', ')}.`);
+  const nuevas = py ? farms.filter((f) => Y0.some((r) => r.f === f) && !Y1.some((r) => r.f === f)) : [];
+  if (nuevas.length && farms.length > nuevas.length) notas.push(`${nuevas.map((f) => NOM[f]).join(' y ')} no ${nuevas.length > 1 ? 'tienen' : 'tiene'} datos en ${py} y ${nuevas.length > 1 ? 'cambian' : 'cambia'} el promedio de ${y}. <button id="rdExc">Comparar sin ${nuevas.length > 1 ? 'ellas' : 'ella'}</button>`);
+  if (S.rdCalc === 'simple' && L.some((r) => r.f === 'TRES MARIAS' && years.includes(r.y))) notas.push('Tres Marías se procesa el mismo día y con la misma cuadrilla que Porvenir, por eso sus pocas cajas salen divididas para toda la cuadrilla y bajan el promedio de Molina. El cálculo “Total ÷ total” cuenta esa jornada una sola vez.');
+  if (dim === 'emp' && years.some((v) => v < 2026) && !S.rdEq) notas.push('Hasta 2025 las cuadrillas se registraron como 1, 2 y 3; los nombres empiezan en 2026. Para compararlas entre años active “Unir 1-2-3 con los nombres”.');
+  if (S.rdEq) notas.push('Equivalencia usada: 1 = Molina, 2 = Quimi, 3 = Eventual. Se dedujo de las fincas que atendía cada cuadrilla en 2025 y falta confirmarla.');
+  const bad = base.filter((r) => r.why.length && years.includes(r.y)).sort((a, b) => b.fec - a.fec);
+  // tabla
+  const multi = S.rdTab !== 'anios';
+  const cell = (k, yy) => g.get(k + '~' + yy);
+  const T = dim === 'anio' ? `<tr><th class="l">Año</th><th>Procesos</th>${Object.values(RD_IND).map((o) => `<th>${o.n}</th>`).join('')}</tr>` + ks.map((k, i) => `<tr><td class="l">${k}</td><td>${fmt.int(byY(k).length)}</td>${Object.entries(RD_IND).map(([q, o]) => { const a = rdVal(byY(k), q), b = i ? rdVal(byY(ks[i - 1]), q) : null; return `<td>${o.f(a)} ${dH(q, dl(a, b))}</td>`; }).join('')}</tr>`).join('')
+    : multi ? `<tr><th class="l">${RD_DIM[dim]}</th><th>Procesos</th>${Object.values(RD_IND).map((o) => `<th>${o.n}</th>`).join('')}</tr>` + ks.filter((k) => cell(k, y)).map((k) => [lbl(dim, k), cell(k, y), py ? cell(k, py) : null]).concat([['<b>Promedio</b>', Y0, Y1]]).map(([n, A, B]) => `<tr><td class="l">${n}</td><td>${fmt.int(A?.length || null)}</td>${Object.entries(RD_IND).map(([q, o]) => { const a = rdVal(A, q); return `<td>${o.f(a)} ${dH(q, dl(a, rdVal(B, q)))}</td>`; }).join('')}</tr>`).join('')
+    : `<tr><th class="l">${RD_DIM[dim]}</th>${years.map((v) => `<th>${v}</th>`).join('')}${py ? `<th>${y} vs ${py}</th>` : ''}</tr>` + ks.map((k) => [lbl(dim, k), (yy) => cell(k, yy)]).concat([['<b>Promedio</b>', byY]]).map(([n, fn]) => { const vs = years.map((v) => rdVal(fn(v), ind)); return `<tr><td class="l">${n}</td>${vs.map((v) => `<td>${RD_IND[ind].f(v)}</td>`).join('')}${py ? `<td>${dH(ind, dl(vs[0], vs[years.indexOf(py)])) || '—'}</td>` : ''}</tr>`; }).join('');
+  const wsU = range(Math.max(w1, w2 - 3), w2);
+  el.innerHTML = `<style>.rdc{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}.rdc>div{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}.rdc .chips button{padding:5px 11px;font-size:12.5px}.rdk{cursor:pointer}.kpis.rdp{grid-template-columns:repeat(auto-fit,minmax(max(150px,22%),1fr))}.rdg{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}</style>
+  <div class="card"><div class="rdc">
+    <div>Comparar por <div class="chips">${Object.entries(RD_DIM).map(([k, n]) => btn('dim', k, n, k === dim)).join('')}</div></div>
+    <div>Cuadrilla <div class="chips">${btn('emp', '', 'Todas', !S.rdEmp.length)}${emps.map((e) => btn('emp', e, e, S.rdEmp.includes(e))).join('')}</div></div>
+    <div>Cálculo <div class="chips">${btn('calc', 'simple', 'Promedio por proceso (Excel)', S.rdCalc !== 'pond')}${btn('calc', 'pond', 'Total ÷ total', S.rdCalc === 'pond')}</div></div>
+    ${years.some((v) => v < 2026) ? `<div class="chips">${btn('eq', '1', 'Unir 1-2-3 con los nombres', S.rdEq)}</div>` : ''}</div>
+    <p class="note" style="margin:10px 0 0">${esc(selName())} · S${w1}–S${w2} · ${years.join(', ')}. Finca, año, semanas y periodo se eligen en la barra de arriba. Todos los años usan las mismas semanas.</p></div>
+  ${notas.length ? `<div class="alerts" style="margin-top:12px">${notas.map((n) => `<div class="alert AMARILLO">${n}</div>`).join('')}</div>` : ''}
+  <h2>Promedio ${y} · S${w1}–S${w2}</h2><div class="kpis rdp">${kp}</div>
+  <h2>Los 8 indicadores por ${RD_DIM[dim].toLowerCase()}</h2>
+  <div class="rdg">${Object.entries(RD_IND).map(([k, o]) => `<div class="card"><h3>${o.n}</h3><p class="note">${o.d}</p><div class="chart" style="height:290px"><canvas id="rd_${k}" role="img" aria-label="${o.n} por ${RD_DIM[dim].toLowerCase()}; los valores están en la tabla siguiente"></canvas></div></div>`).join('')}</div>
+  <div class="card" style="margin-top:14px"><div class="toolbar" style="justify-content:space-between"><h3>${dim === 'anio' ? 'Todos los años, mismas semanas' : multi ? `Todos los indicadores por ${RD_DIM[dim].toLowerCase()} · ${y}${py ? ` (variación vs ${py})` : ''}` : `${RD_IND[ind].n} por ${RD_DIM[dim].toLowerCase()} y año`}</h3>
+    ${dim === 'anio' ? '' : `<div class="chips">${btn('tab', 'todos', 'Todos los indicadores', multi)}${btn('tab', 'anios', 'Un indicador por año', !multi)}${multi ? '' : `<select id="rdSel" aria-label="Indicador de la tabla">${Object.entries(RD_IND).map(([k, o]) => `<option value="${k}" ${k === ind ? 'selected' : ''}>${o.n}</option>`).join('')}</select>`}</div>`}</div>
+    <div class="scroll tall"><table class="t">${T}</table></div></div>
+  <h2>Control de rendimiento</h2>
+  <div class="grid"><div class="card"><h3>Personal de empaque por cuadrilla · ${y}</h3><p class="note">Cajas/hora/embalador, cajas/hombre/cuadrilla y cajas/hombre/hora, S${w1}–S${w2}.</p><div class="chart"><canvas id="rdE" role="img" aria-label="Rendimiento de empaque por cuadrilla"></canvas></div></div>
+  <div class="card"><h3>Racimos/hombre por finca y semana · ${y}</h3><p class="note">Últimas ${wsU.length} semanas del rango elegido (S${wsU[0]}–S${w2}).</p><div class="chart"><canvas id="rdR" role="img" aria-label="Racimos por hombre por finca y semana"></canvas></div></div></div>
+  <details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Registros con datos por revisar (${bad.length})</summary><p class="note" style="margin-top:8px">Tienen un valor imposible en el Excel. Solo se quita del promedio el indicador afectado; al corregir el Excel vuelven a entrar.</p>
+    <div class="scroll tall"><table class="t"><tr><th class="l">Fecha</th><th class="l">Finca</th><th class="l">Cuadrilla</th><th>Cajas</th><th>Racimos</th><th>Pers. cuadrilla</th><th>Pers. cosecha</th><th>Horas</th><th>Embaladores</th><th class="l">Qué revisar</th></tr>${bad.map((r) => { const s = String(r.fec), a = r.raw; return `<tr><td class="l">${s.slice(6)}/${s.slice(4, 6)}/${s.slice(0, 4)}</td><td class="l">${NOM[r.f]}</td><td class="l">${esc(rdEmp(r))}</td>${[5, 6, 7, 8].map((i) => `<td>${fmt.int(a[i])}</td>`).join('')}<td>${fmt.d2(a[9])}</td><td>${fmt.int(a[10])}</td><td class="l">${r.why.join(' · ')}</td></tr>`; }).join('') || '<tr><td class="l">Ninguno en esta selección.</td></tr>'}</table></div></details>
+  <p class="note" style="margin-top:10px">Fuente: ConsolidadoBaseProd, hoja Parámetros (cajas de primera y racimos cortados). Las horas son las del Excel, que resta la hora final menos la inicial.</p>`;
+  // eventos
+  const go = () => { rRend(); if (Math.abs(window.scrollY - keep) > 2) window.scrollTo(0, keep); };
+  el.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = () => { const { a, k } = b.dataset;
+    if (a === 'dim') { S.rdDim = k; LS.set('rdDim', k); } else if (a === 'calc') { S.rdCalc = k; LS.set('rdCalc', k); } else if (a === 'eq') { S.rdEq = !S.rdEq; S.rdEmp = []; LS.set('rdEq', S.rdEq); } else if (a === 'tab') S.rdTab = k;
+    else if (a === 'emp') S.rdEmp = !k ? [] : S.rdEmp.includes(k) ? S.rdEmp.filter((z) => z !== k) : [...S.rdEmp, k];
+    const sy = window.scrollY; rRend(); window.scrollTo(0, sy); const nb = [...el.querySelectorAll('button[data-a]')].find((z) => z.dataset.a === a && z.dataset.k === k); if (nb) nb.focus({ preventScroll: true }); }));
+  el.querySelectorAll('.rdk').forEach((b) => { b.onclick = () => { S.rdInd = b.dataset.ind; S.rdTab = 'anios'; const sy = window.scrollY; rRend(); window.scrollTo(0, sy); }; b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } }; });
+  if ($('#rdSel')) $('#rdSel').onchange = (e) => { S.rdInd = e.target.value; const sy = window.scrollY; rRend(); window.scrollTo(0, sy); };
+  if ($('#rdExc')) $('#rdExc').onclick = () => { S.farms = farms.filter((f) => !nuevas.includes(f)); LS.set('farms', S.farms); drawFarmChips(); renderAll(); };
+  // gráficos
+  const bar = dim !== 'sem' || ks.length <= 4;
+  const opt = (fv, leg) => ({ layout: { padding: { top: 6 } }, scales: { y: { beginAtZero: bar, grace: bar ? '22%' : '5%' }, x: { grid: { display: false } } }, plugins: { legend: { display: leg, position: 'bottom' }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fv(c.raw)}` } } } });
+  for (const [k, o] of Object.entries(RD_IND)) {
+    const ds = dim === 'anio' ? [{ label: o.n, data: ks.map((v) => rdVal(byY(v), k)), backgroundColor: ks.map((v) => YEAR_COL(v, y < M.year ? M.year : y)), borderRadius: 4, maxBarThickness: 60, fv: o.f }]
+      : (bar ? years.slice().reverse() : years).map((v) => ({ label: String(v), data: ks.map((q) => rdVal(cell(q, v), k)), backgroundColor: YEAR_COL(v, y), borderColor: YEAR_COL(v, y), fv: o.f, ...(bar ? { borderRadius: 4, maxBarThickness: 44 } : { borderWidth: v === y ? 3 : 1.6, pointRadius: v === y ? 2 : 0, spanGaps: true }) }));
+    chart('rd_' + k, { type: bar ? 'bar' : 'line', data: { labels: ks.map((q) => lbl(dim, q)), datasets: ds }, options: opt(o.f, ds.length > 1), plugins: bar ? [rdLabels] : [] });
+  }
+  { const ee = [...new Set(Y0.map(rdEmp))].sort((a, b) => a.localeCompare(b)); const C = { che: '#1e88e5', ccu: '#1f5130', chh: '#f2b705' };
+    chart('rdE', { type: 'bar', data: { labels: ee, datasets: Object.keys(C).map((k) => ({ label: RD_IND[k].n, data: ee.map((e) => rdVal(Y0.filter((r) => rdEmp(r) === e), k)), backgroundColor: C[k], borderRadius: 4, maxBarThickness: 44, fv: fmt.d2 })) }, options: { ...opt(fmt.d2, true), scales: { y: { beginAtZero: true, grace: '20%' }, x: { grid: { display: false } } } }, plugins: [rdLabels] });
+    const ff = farms.filter((f) => Y0.some((r) => r.f === f && wsU.includes(r.w))); const sh = ['#a5c9ad', '#6fa77b', '#3d7f4d', '#1f5130'].slice(-wsU.length);
+    chart('rdR', { type: 'bar', data: { labels: ff.map((f) => NOM[f]), datasets: wsU.map((w, i) => ({ label: 'S' + w, data: ff.map((f) => rdVal(Y0.filter((r) => r.f === f && r.w === w), 'rh')), backgroundColor: sh[i], borderRadius: 4, maxBarThickness: 36, fv: fmt.d1 })) }, options: { ...opt(fmt.d2, true), scales: { y: { beginAtZero: true, grace: '20%' }, x: { grid: { display: false } } } }, plugins: [rdLabels] }); }
 }
 
 // ===================== SIGATOKA =====================
