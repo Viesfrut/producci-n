@@ -1141,8 +1141,15 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   }
 
   // ---------- labores ----------
-  function parseLabor(wb) {
-    const best = {};
+  // año en que empieza cada hoja de ciclo: si cruza de diciembre a enero (52, 53, 1, 2…) es del año anterior solo cuando abre el archivo;
+  // si antes ya hubo ciclos del año (p. ej. el ciclo 9 que empieza en la S52), empieza en el año del archivo y sigue en el siguiente
+  function labStartYear(sn, weeks, year, seen) {
+    const cruza = weeks[0] > 40 && weeks.some((w) => w < weeks[0]); if (!cruza) return year;
+    const m = String(sn).match(/20\d\d/); if (m && +m[0] === year - 1) return year - 1;
+    return seen ? year : year - 1;
+  }
+  function parseLabor(wb, year) {
+    const best = {}; let seen = false;
     for (const sn of wb.SheetNames) {
       if (!/ciclo/i.test(sn)) continue;
       const rows = rowsOf(wb.Sheets[sn]); const lab = {};
@@ -1153,10 +1160,10 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const marks = []; for (let c = j0 + 1; c < semr.length; c++) if (typeof semr[c] === 'number') marks.push(c);
       if (!marks.length) continue;
       const width = marks.length > 1 ? marks[1] - marks[0] : 13; const limit = marks[marks.length - 1] + width;
-      let wk = null; const acc = {};
+      let wk = null, prevWk = 0, yy = labStartYear(sn, marks.map((c) => semr[c]), year, seen); const acc = {}; seen = true;
       for (let c = j0 + 1; c < Math.min(semr.length, limit); c++) {
-        if (typeof semr[c] === 'number') wk = semr[c];
-        const farm = norm(hr[c]); if (!wk || !farm) continue;
+        if (typeof semr[c] === 'number') { wk = semr[c]; if (wk < prevWk) yy++; prevWk = wk; }
+        const farm = norm(hr[c]); if (!wk || !farm || yy !== year) continue; // solo semanas del año del archivo
         const p = num(pr[c]), r = num(rr[c]); if (p === null && r === null) continue;
         const k = farm + '|' + wk; acc[k] = acc[k] || [0, 0]; acc[k][0] += p || 0; acc[k][1] += r || 0;
       }
@@ -1172,7 +1179,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     ['lts', /^TOTAL\s+CONS\.?\s*PRODUCTOS/], ['lotes', /^LOTES$/], ['cal', /CALIDAD/], ['area', /^AREA$/], ['frec', /^FRECUENCIA/], ['admin', /^ADMINISTRADOR/], ['tanq', /^TANQUES APLICADOS GLUFOSINATO/],
     ['lila', /ENCINTE LILA/], ['amar', /ENCINTE AMARILLA/], ['roja', /ENCINTE ROJA/], ['blanca', /ENCINTE BLANCA/], ['inyect', /PLANTAS INYECTADAS/], ['doble', /DOBLE CREADOS/], ['triple', /TRIPLE CREADOS/], ['vacios', /ESPACIOS VACIOS/], ['vamp', /VAMPIREO/]];
   function parseLabor2(wb, year) {
-    const recs = {};
+    const recs = {}; let seen = false;
     wb.SheetNames.forEach((sn, si) => {
       if (!/ciclo/i.test(sn)) return;
       const rows = rowsOf(wb.Sheets[sn], 80, 140); const L = {}; let semR = null, j0 = 0, hR = null;
@@ -1183,9 +1190,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const marks = []; for (let c = j0 + 1; c < semR.length; c++) if (typeof semR[c] === 'number') marks.push(c);
       if (!marks.length) return;
       const width = marks.length > 1 ? marks[1] - marks[0] : 13; const limit = marks[marks.length - 1] + width;
-      let wk = null, prevWk = 0, yy = year, lastFarm = null;
+      let wk = null, prevWk = 0, yy = labStartYear(sn, marks.map((c) => semR[c]), year, seen), lastFarm = null; seen = true;
       for (let c = j0 + 1; c < Math.min(semR.length, limit); c++) {
-        if (typeof semR[c] === 'number') { wk = semR[c]; if (wk < prevWk) yy = year; else if (prevWk === 0 && wk > 40 && marks.some((m) => semR[m] < wk)) yy = year - 1; prevWk = wk; lastFarm = null; }
+        if (typeof semR[c] === 'number') { wk = semR[c]; if (wk < prevWk) yy++; prevWk = wk; lastFarm = null; }
         let farm = norm(hR[c]); if (!farm && lastFarm && L.admin && L.admin[c]) farm = lastFarm; // columnas de sector sin nombre de hacienda
         if (!wk || !farm) continue; lastFarm = farm;
         const g = (k) => (L[k] ? L[k][c] : null);
@@ -1386,14 +1393,16 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       if (wb && wb.__parsed) { M.escalera[y] = wb.__parsed; continue; }
       try { M.escalera[y] = parseEscalera(wb, +y); } catch (e) { M.errors.push(`escalera ${y}: ${e.message}`); }
     }
-    M.labores = { maleza: safe('malezas', parseLabor) || {}, limpieza: safe('limpieza', parseLabor) || {}, seleccion: safe('seleccion', parseLabor) || {} };
+    const labY = (k) => { const i = (infos || []).find((x) => x && x.key === k && x.name); return (i && yearOf(i.name)) || M.year || new Date().getFullYear(); }; // año del archivo de la labor
+    const labP = (k) => safe(k, (wb) => parseLabor(wb, labY(k))) || {};
+    M.labores = { maleza: labP('malezas'), limpieza: labP('limpieza'), seleccion: labP('seleccion') };
     // años y última semana con cajas
     const ys = new Set(); for (const f of Object.values(M.cajas)) for (const y of Object.keys(f)) if (f[y].w.some((v) => v)) ys.add(+y);
     M.years = [...ys].sort(); M.year = M.years.length ? Math.max(...M.years) : new Date().getFullYear();
     let lw = 0; for (const f of FARMS) { const w = M.cajas[f]?.[M.year]?.w || []; for (let i = 53; i >= 1; i--) if (w[i]) { lw = Math.max(lw, i); break; } }
     M.lastWeek = lw;
     M.labores2 = {};
-    for (const [k, key] of [['maleza', 'malezas'], ['limpieza', 'limpieza'], ['seleccion', 'seleccion']]) M.labores2[k] = (safe(key, (wb) => parseLabor2(wb, M.year)) || []).map((r) => ({ ...r, lab: k }));
+    for (const [k, key] of [['maleza', 'malezas'], ['limpieza', 'limpieza'], ['seleccion', 'seleccion']]) M.labores2[k] = (safe(key, (wb) => parseLabor2(wb, labY(key))) || []).map((r) => ({ ...r, lab: k }));
     // hectáreas por hacienda y año
     M.ha = {}; for (const f of FARMS) { M.ha[f] = {}; for (const y of M.years) M.ha[f][y] = M.cajas[f]?.[y]?.ha || HA_BASE[f]; }
     // San Juan 2 (Frutesca): si viene con numeración propia (1, 2) se pasa al ciclo del grupo (5, 6); si ya viene como 5 o 6 se deja igual
