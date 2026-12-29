@@ -2340,7 +2340,7 @@ function rdRows() {
     return o; });
   RDM = M; return RDC;
 }
-const rdEmp = (r) => (S.rdEq && RD_EQ[r.emp0] ? RD_EQ[r.emp0] : /^\d+$/.test(r.emp0) ? 'Cuadrilla ' + r.emp0 : r.emp0);
+const rdEmp = (r) => (RD_EQ[r.emp0] ? RD_EQ[r.emp0] : /^\d+$/.test(r.emp0) ? 'Cuadrilla ' + r.emp0 : r.emp0);
 const RD_KEY = { sem: (r) => r.w, per: (r) => r.per, finca: (r) => r.f, emp: rdEmp, anio: (r) => r.y };
 function rdVal(list, k) {
   if (!list || !list.length) return null;
@@ -2360,7 +2360,7 @@ function rRend() {
   const el = $('#t-rend'); const all = rdRows();
   if (!all.length) { el.innerHTML = '<div class="card">Los datos cargados todavía no traen el rendimiento de personal. Pulse ⟳ Actualizar datos.</div>'; return; }
   const farms = selFarms(), y = S.year, w1 = S.w1, w2 = W(); const keep = window.scrollY;
-  const dim = RD_DIM[S.rdDim] ? S.rdDim : (S.rdDim = LS.get('rdDim', 'sem')); if (S.rdCalc == null) S.rdCalc = LS.get('rdCalc', 'simple'); if (S.rdEq == null) S.rdEq = LS.get('rdEq', false);
+  const dim = RD_DIM[S.rdDim] ? S.rdDim : (S.rdDim = LS.get('rdDim', 'sem')); if (S.rdCalc == null) S.rdCalc = LS.get('rdCalc', 'simple');
   const ind = RD_IND[S.rdInd] ? S.rdInd : (S.rdInd = 'chh');
   const conDatos = new Set(all.map((r) => r.y)); const yrsDat = [...conDatos].sort((a, b) => a - b);
   const years = [y, ...S.cmp.slice().sort((a, b) => b - a)].filter((v) => conDatos.has(v)); const py = years.find((v) => v < y);
@@ -2382,8 +2382,6 @@ function rRend() {
   const nuevas = py ? farms.filter((f) => Y0.some((r) => r.f === f) && !Y1.some((r) => r.f === f)) : [];
   if (nuevas.length && farms.length > nuevas.length) notas.push(`${nuevas.map((f) => NOM[f]).join(' y ')} no ${nuevas.length > 1 ? 'tienen' : 'tiene'} datos en ${py} y ${nuevas.length > 1 ? 'cambian' : 'cambia'} el promedio de ${y}. <button id="rdExc">Comparar sin ${nuevas.length > 1 ? 'ellas' : 'ella'}</button>`);
   if (S.rdCalc === 'simple' && L.some((r) => r.f === 'TRES MARIAS' && years.includes(r.y))) notas.push('Tres Marías se procesa el mismo día y con la misma cuadrilla que Porvenir, por eso sus pocas cajas salen divididas para toda la cuadrilla y bajan el promedio de Molina. El cálculo “Total ÷ total” cuenta esa jornada una sola vez.');
-  if (dim === 'emp' && years.some((v) => v < 2026) && !S.rdEq) notas.push('Hasta 2025 las cuadrillas se registraron como 1, 2 y 3; los nombres empiezan en 2026. Para compararlas entre años active “Unir 1-2-3 con los nombres”.');
-  if (S.rdEq) notas.push('Equivalencia usada: 1 = Molina, 2 = Quimi, 3 = Eventual. Se dedujo de las fincas que atendía cada cuadrilla en 2025 y falta confirmarla.');
   const bad = base.filter((r) => r.why.length && years.includes(r.y)).sort((a, b) => b.fec - a.fec);
   // tabla
   const multi = S.rdTab !== 'anios';
@@ -2396,8 +2394,7 @@ function rRend() {
   <div class="card"><div class="rdc">
     <div>Comparar por <div class="chips">${Object.entries(RD_DIM).map(([k, n]) => btn('dim', k, n, k === dim)).join('')}</div></div>
     <div>Cuadrilla <div class="chips">${btn('emp', '', 'Todas', !S.rdEmp.length)}${emps.map((e) => btn('emp', e, e, S.rdEmp.includes(e))).join('')}</div></div>
-    <div>Cálculo <div class="chips">${btn('calc', 'simple', 'Promedio por proceso (Excel)', S.rdCalc !== 'pond')}${btn('calc', 'pond', 'Total ÷ total', S.rdCalc === 'pond')}</div></div>
-    ${years.some((v) => v < 2026) ? `<div class="chips">${btn('eq', '1', 'Unir 1-2-3 con los nombres', S.rdEq)}</div>` : ''}</div>
+    <div>Cálculo <div class="chips">${btn('calc', 'simple', 'Promedio por proceso (Excel)', S.rdCalc !== 'pond')}${btn('calc', 'pond', 'Total ÷ total', S.rdCalc === 'pond')}</div></div></div>
     <p class="note" style="margin:10px 0 0">${esc(selName())} · S${w1}–S${w2} · ${years.join(', ')}. Finca, año, semanas y periodo se eligen en la barra de arriba. Todos los años usan las mismas semanas.</p></div>
   ${notas.length ? `<div class="alerts" style="margin-top:12px">${notas.map((n) => `<div class="alert AMARILLO">${n}</div>`).join('')}</div>` : ''}
   <h2>Promedio ${y} · S${w1}–S${w2}</h2><div class="kpis rdp">${kp}</div>
@@ -2411,11 +2408,11 @@ function rRend() {
   <div class="card"><h3>Racimos/hombre por finca y semana · ${y}</h3><p class="note">Últimas ${wsU.length} semanas del rango elegido (S${wsU[0]}–S${w2}).</p><div class="chart"><canvas id="rdR" role="img" aria-label="Racimos por hombre por finca y semana"></canvas></div></div></div>
   <details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Registros con datos por revisar (${bad.length})</summary><p class="note" style="margin-top:8px">Tienen un valor imposible en el Excel. Solo se quita del promedio el indicador afectado; al corregir el Excel vuelven a entrar.</p>
     <div class="scroll tall"><table class="t"><tr><th class="l">Fecha</th><th class="l">Finca</th><th class="l">Cuadrilla</th><th>Cajas</th><th>Racimos</th><th>Pers. cuadrilla</th><th>Pers. cosecha</th><th>Horas</th><th>Embaladores</th><th class="l">Qué revisar</th></tr>${bad.map((r) => { const s = String(r.fec), a = r.raw; return `<tr><td class="l">${s.slice(6)}/${s.slice(4, 6)}/${s.slice(0, 4)}</td><td class="l">${NOM[r.f]}</td><td class="l">${esc(rdEmp(r))}</td>${[5, 6, 7, 8].map((i) => `<td>${fmt.int(a[i])}</td>`).join('')}<td>${fmt.d2(a[9])}</td><td>${fmt.int(a[10])}</td><td class="l">${r.why.join(' · ')}</td></tr>`; }).join('') || '<tr><td class="l">Ninguno en esta selección.</td></tr>'}</table></div></details>
-  <p class="note" style="margin-top:10px">Fuente: ConsolidadoBaseProd, hoja Parámetros (cajas de primera y racimos cortados). Las horas son las del Excel, que resta la hora final menos la inicial.</p>`;
+  <p class="note" style="margin-top:10px">Fuente: ConsolidadoBaseProd, hoja Parámetros (cajas de primera y racimos cortados). Hasta 2025 las cuadrillas se registraban con número: 1 = Molina, 2 = Quimi, 3 = Eventual. Las horas son las del Excel, que resta la hora final menos la inicial.</p>`;
   // eventos
   const go = () => { rRend(); if (Math.abs(window.scrollY - keep) > 2) window.scrollTo(0, keep); };
   el.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = () => { const { a, k } = b.dataset;
-    if (a === 'dim') { S.rdDim = k; LS.set('rdDim', k); } else if (a === 'calc') { S.rdCalc = k; LS.set('rdCalc', k); } else if (a === 'eq') { S.rdEq = !S.rdEq; S.rdEmp = []; LS.set('rdEq', S.rdEq); } else if (a === 'tab') S.rdTab = k;
+    if (a === 'dim') { S.rdDim = k; LS.set('rdDim', k); } else if (a === 'calc') { S.rdCalc = k; LS.set('rdCalc', k); } else if (a === 'tab') S.rdTab = k;
     else if (a === 'emp') S.rdEmp = !k ? [] : S.rdEmp.includes(k) ? S.rdEmp.filter((z) => z !== k) : [...S.rdEmp, k];
     const sy = window.scrollY; rRend(); window.scrollTo(0, sy); const nb = [...el.querySelectorAll('button[data-a]')].find((z) => z.dataset.a === a && z.dataset.k === k); if (nb) nb.focus({ preventScroll: true }); }));
   el.querySelectorAll('.rdk').forEach((b) => { b.onclick = () => { S.rdInd = b.dataset.ind; S.rdTab = 'anios'; const sy = window.scrollY; rRend(); window.scrollTo(0, sy); }; b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } }; });
